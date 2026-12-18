@@ -1,4 +1,4 @@
-//! Logo do PneumaCAD: o "P" da imagem de referência do Felipe, branco num círculo azul. A letra tem o canto superior chanfrado,
+//! Logo do PneumaCAD: o "P" da imagem de referência do Felipe, branco num quadrado azul de cantos arredondados, com "CAD" embaixo. A letra tem o canto superior chanfrado,
 //! uma faixa diagonal que sobe da haste até o olho e duas dobras, azul-claras sobre o branco.
 //! Redesenhado por geometria a partir da imagem (coordenadas em pixels da referência, 457 × 361)
 //! e rasterizado sem dependências, para o ícone da janela, a tela de carregamento e os .ico.
@@ -62,12 +62,66 @@ fn white_letter(x: f32, y: f32, k: f32, cx: f32, cy: f32) -> Option<[u8; 3]> {
     sample((x - cx) / k + 50.0, (y - cy) / k + 50.0).map(|c| if c == FOLD { LIGHT_FOLD } else { WHITE })
 }
 
-/// Logo do app: o P branco dentro de um círculo azul (caixa de 100 × 100).
+/// Quadrado azul de cantos arredondados que ocupa a caixa de 100 × 100.
+fn rounded_square(x: f32, y: f32) -> bool {
+    let r = 22.0;
+    let (cx, cy) = (x.clamp(r, 100.0 - r), y.clamp(r, 100.0 - r));
+    (0.0..=100.0).contains(&x) && (0.0..=100.0).contains(&y) && (x - cx).powi(2) + (y - cy).powi(2) <= r * r
+}
+
+/// Letras "CAD" em traço reto, com os cantos chanfrados como o do P; `x0` é a esquerda do C.
+fn cad(x: f32, y: f32) -> bool {
+    let (y0, h, w, t, gap, c) = (68.5, 14.0, 12.0, 3.4, 4.0, 3.6);
+    let y1 = y0 + h;
+    if !(y0..=y1).contains(&y) {
+        return false;
+    }
+    let x0 = 50.0 - (3.0 * w + 2.0 * gap) / 2.0;
+    let i = ((x - x0) / (w + gap)).floor();
+    if !(0.0..3.0).contains(&i) {
+        return false;
+    }
+    let l = x0 + i * (w + gap);
+    let r = l + w;
+    if x > r {
+        return false;
+    }
+    let inner_x = x > l + t && x < r - t;
+    match i as u8 {
+        // C: barras de cima, da esquerda e de baixo; canto de cima à esquerda chanfrado
+        0 => !(x > l + t && y > y0 + t && y < y1 - t) && (x - l) + (y - y0) >= c,
+        // A: as duas pernas, a barra de cima e a do meio; canto de cima à esquerda chanfrado
+        1 => {
+            let mid = y0 + h * 0.55;
+            let open_top = inner_x && y > y0 + t && y < mid - t / 2.0;
+            let open_bottom = inner_x && y > mid + t / 2.0;
+            !open_top && !open_bottom && (x - l) + (y - y0) >= c
+        }
+        // D: contorno com os dois cantos da direita chanfrados
+        _ => {
+            let open = inner_x && y > y0 + t && y < y1 - t;
+            !open && (r - x) + (y - y0) >= c && (r - x) + (y1 - y) >= c
+        }
+    }
+}
+
+/// Logo do app: quadrado azul de cantos arredondados com o P branco e "CAD" embaixo (caixa de 100 × 100).
 pub fn badge(x: f32, y: f32) -> Option<[u8; 3]> {
-    if (x - 50.0).powi(2) + (y - 50.0).powi(2) > 50.0 * 50.0 {
+    if !rounded_square(x, y) {
         return None;
     }
-    Some(white_letter(x, y, 0.6, 49.0, 50.0).unwrap_or(BLUE))
+    if cad(x, y) {
+        return Some(WHITE);
+    }
+    Some(white_letter(x, y, 0.5, 50.0, 38.0).unwrap_or(BLUE))
+}
+
+/// Logo nos ícones pequenos (até 24 px), onde "CAD" não daria para ler: só o P, maior.
+pub fn badge_small(x: f32, y: f32) -> Option<[u8; 3]> {
+    if !rounded_square(x, y) {
+        return None;
+    }
+    Some(white_letter(x, y, 0.62, 50.0, 50.0).unwrap_or(BLUE))
 }
 
 /// Ícone dos arquivos .pnm: folha deitada no azul do logo, canto de cima dobrado em azul-escuro,
@@ -147,9 +201,9 @@ pub fn render(size: u32, f: impl Fn(f32, f32) -> Option<[u8; 3]>) -> Vec<u8> {
     out
 }
 
-/// Logo do app (P branco no círculo azul) em RGBA.
+/// Logo do app em RGBA (sem "CAD" abaixo de 32 px).
 pub fn rgba(size: u32) -> Vec<u8> {
-    render(size, badge)
+    if size < 32 { render(size, badge_small) } else { render(size, badge) }
 }
 
 /// Ícone dos arquivos .pnm em RGBA.
@@ -178,9 +232,11 @@ mod tests {
         assert_eq!(at(320.0, 164.0), Some(BLUE)); // barriga
         let img = rgba(32);
         assert_eq!(img.len(), 32 * 32 * 4);
-        assert_eq!(img[3], 0); // fora do círculo fica transparente
-        assert_eq!(badge(50.0, 3.0), Some(BLUE)); // borda do círculo
-        assert_eq!(badge(4.0, 4.0), None);
+        assert_eq!(img[3], 0); // canto arredondado fica transparente
+        assert_eq!(badge(50.0, 1.0), Some(BLUE)); // borda do quadrado
+        assert_eq!(badge(2.0, 2.0), None);
+        assert_eq!(badge(29.5, 75.0), Some(WHITE)); // haste do C
+        assert_eq!(badge(32.0, 75.0), Some(BLUE)); // abertura do C
         assert_eq!(document(97.0, 18.0), None); // canto dobrado
         assert_eq!(document(80.0, 30.0), Some(FOLD)); // aba
         assert_eq!(document(5.0, 80.0), Some(BLUE)); // folha

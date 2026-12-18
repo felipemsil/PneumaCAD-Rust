@@ -2,7 +2,7 @@
 //!
 //!     cargo run --release --example logo -- pasta/de/saida
 //!
-//! Cria `logo-<lado>.pam` (P branco no círculo azul) e `arquivo-<lado>.pam` (folha deitada dos .pnm).
+//! Cria `logo-<lado>.pam` (P branco e "CAD" no quadrado azul de cantos arredondados) e `arquivo-<lado>.pam` (folha deitada dos .pnm).
 use std::io::Write;
 
 fn main() -> std::io::Result<()> {

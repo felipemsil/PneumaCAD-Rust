@@ -98,7 +98,7 @@ O servidor trabalha sobre arquivos e não mexe numa janela aberta: salve pelo ag
 
 ## Logo e tela de carregamento
 
-O logo é o "P" branco de canto chanfrado dentro de um círculo azul, desenhado por geometria em `src/logo.rs` (sem arquivos de imagem no código). Ele vira o ícone da janela, o ícone embutido no `.exe` (`build.rs` + `assets/pneumacad.rc`) e os ícones do instalador em `assets/` (`pneumacad.ico` do app e `pneumacad-arquivo.ico` dos projetos `.pnm`: folha azul deitada com dobra no canto, o P branco, um manômetro e traços de tubulação). Para gerar de novo as imagens: `cargo run --release --example logo -- pasta` e converter os `.pam` com o ImageMagick.
+O logo é o "P" branco de canto chanfrado num quadrado azul de cantos arredondados, com "CAD" escrito embaixo (nos ícones de até 24 px, só o P), desenhado por geometria em `src/logo.rs` (sem arquivos de imagem no código). Ele vira o ícone da janela, o ícone embutido no `.exe` (`build.rs` + `assets/pneumacad.rc`) e os ícones do instalador em `assets/` (`pneumacad.ico` do app e `pneumacad-arquivo.ico` dos projetos `.pnm`: folha azul deitada com dobra no canto, o P branco, um manômetro e traços de tubulação). Para gerar de novo as imagens: `cargo run --release --example logo -- pasta` e converter os `.pam` com o ImageMagick.
 
 Ao abrir, o programa mostra a tela de carregamento "Planta técnica" (`src/splash.rs`) numa janela pequena e centralizada por cerca de 1,4 s, enquanto a rede de ar vai sendo desenhada; um clique ou Esc pula. Depois a janela ganha bordas e abre maximizada, já com o arquivo pedido aberto. Prévia em loop: `cargo run --release --example tela_de_carregamento`.
 
