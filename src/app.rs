@@ -341,6 +341,10 @@ impl PneumaApp {
         let auto_update = cc.storage.and_then(|s| s.get_string(AUTO_UPDATE_KEY)).is_none_or(|t| t != "0");
         let mut last_update_check: i64 = cc.storage.and_then(|s| s.get_string(LAST_CHECK_KEY)).and_then(|t| t.parse().ok()).unwrap_or(0);
         let mut updater = update::Updater::default();
+        let update_result = update::after_start();
+        if let Some(Err(e)) = &update_result {
+            updater.show_failure(e.clone());
+        }
         let now = chrono::Local::now().timestamp();
         // Só a cópia instalada no Windows procura sozinha (a portátil fica como está).
         if cfg!(windows) && auto_update && update::is_installed() && now - last_update_check > update::CHECK_INTERVAL_S {
@@ -349,7 +353,7 @@ impl PneumaApp {
             last_update_check = now;
         }
         let (thumbs_tx, thumbs_rx) = std::sync::mpsc::channel();
-        let app = PneumaApp {
+        let mut app = PneumaApp {
             page: Page::Start,
             doc: None,
             group: Group::Draw,
@@ -393,6 +397,9 @@ impl PneumaApp {
             startup_file: args.into_iter().find(|p| p.is_file()),
             splash: Some(SplashState { start: std::time::Instant::now(), logo: splash::logo_texture(&cc.egui_ctx) }),
         };
+        if let Some(Ok(m)) = update_result {
+            app.set_message(m);
+        }
         app
     }
 
@@ -496,7 +503,7 @@ impl PneumaApp {
             }
             Pending::Update(path) => match update::run_installer(&path) {
                 Ok(()) => {
-                    log::info!(target: "pneumacad::atualizacao", "Instalador iniciado; fechando para atualizar");
+                    log::info!(target: "pneumacad::atualizacao", "Fechando para o instalador atualizar");
                     self.allow_close = true;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }

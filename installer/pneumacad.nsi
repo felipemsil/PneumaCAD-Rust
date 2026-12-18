@@ -60,19 +60,43 @@ VIAddVersionKey /LANG=1046 "LegalCopyright" "Felipe Messerschmidt"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "PortugueseBR"
 
-; Espera o PneumaCAD fechar (a atualização fecha o app logo antes de chamar o instalador).
+; Registro do instalador em %LOCALAPPDATA%\PneumaCAD\logs\instalador.log (o mesmo lugar dos registros do app).
+!macro Log text
+  Push $9
+  CreateDirectory "$LOCALAPPDATA\PneumaCAD\logs"
+  ClearErrors
+  FileOpen $9 "$LOCALAPPDATA\PneumaCAD\logs\instalador.log" a
+  IfErrors +4
+  FileSeek $9 0 END
+  FileWrite $9 "[instalador ${VERSION}] ${text}$\r$\n"
+  FileClose $9
+  Pop $9
+!macroend
+
+; Espera o PneumaCAD fechar (a atualização fecha o app logo depois de chamar o instalador).
+; Um .exe aberto não pode ser apagado; quando o apagamento passa, o app já fechou.
+; Sobras ".old" de atualizações antigas são apagadas antes: na versão anterior deste
+; instalador uma sobra impedia renomear o .exe e a atualização silenciosa desistia.
 !macro WaitForUnlock
+  Delete "$INSTDIR\PneumaCAD.exe.old*"
   StrCpy $R9 0
   wait_loop:
-    ClearErrors
     IfFileExists "$INSTDIR\PneumaCAD.exe" 0 wait_done
-    Rename "$INSTDIR\PneumaCAD.exe" "$INSTDIR\PneumaCAD.exe.old"
-    IfErrors 0 wait_moved
+    ClearErrors
+    Delete "$INSTDIR\PneumaCAD.exe"
+    IfErrors 0 wait_done
     IntOp $R9 $R9 + 1
-    IntCmp $R9 40 wait_ask 0 wait_ask
+    IntCmp $R9 60 wait_rename 0 wait_rename
     Sleep 250
     Goto wait_loop
-  wait_ask:
+  wait_rename:
+    ; Ainda aberto depois de 15 s: tira o .exe do caminho com um nome único (o Windows deixa
+    ; renomear um programa aberto) e o app apaga a sobra na próxima abertura.
+    System::Call 'kernel32::GetTickCount() i .r8'
+    ClearErrors
+    Rename "$INSTDIR\PneumaCAD.exe" "$INSTDIR\PneumaCAD.exe.old-$8"
+    IfErrors 0 wait_renamed
+    !insertmacro Log "o PneumaCAD.exe continua em uso e nao pode ser substituido"
     IfSilent wait_fail
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "O PneumaCAD ainda está aberto. Feche-o e clique em Repetir." IDRETRY wait_retry
   wait_fail:
@@ -80,14 +104,15 @@ VIAddVersionKey /LANG=1046 "LegalCopyright" "Felipe Messerschmidt"
   wait_retry:
     StrCpy $R9 0
     Goto wait_loop
-  wait_moved:
-    Delete "$INSTDIR\PneumaCAD.exe.old"
+  wait_renamed:
+    !insertmacro Log "PneumaCAD.exe ainda aberto; renomeado para PneumaCAD.exe.old-$8"
   wait_done:
 !macroend
 
 Section "PneumaCAD (obrigatório)" SecApp
   SectionIn RO
   SetOutPath "$INSTDIR"
+  !insertmacro Log "instalando em $INSTDIR"
   !insertmacro WaitForUnlock
   File "/oname=PneumaCAD.exe" "${EXE}"
   File "/oname=pneumacad.ico" "${ICONS}\pneumacad.ico"
@@ -146,16 +171,31 @@ Function .onInit
 FunctionEnd
 
 Function .onInstSuccess
+  !insertmacro Log "instalacao concluida"
   ${GetParameters} $0
   ClearErrors
   ${GetOptions} $0 "/RELAUNCH" $1
   IfErrors done
+  !insertmacro Log "abrindo o PneumaCAD"
+  Exec '"$INSTDIR\PneumaCAD.exe"'
+  done:
+FunctionEnd
+
+; Se a atualização silenciosa falhar, reabre o PneumaCAD que ficou, para ele mostrar o aviso.
+Function .onInstFailed
+  !insertmacro Log "instalacao falhou"
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/RELAUNCH" $1
+  IfErrors done
+  IfFileExists "$INSTDIR\PneumaCAD.exe" 0 done
   Exec '"$INSTDIR\PneumaCAD.exe"'
   done:
 FunctionEnd
 
 Section "Uninstall"
   Delete "$INSTDIR\PneumaCAD.exe"
+  Delete "$INSTDIR\PneumaCAD.exe.old*"
   Delete "$INSTDIR\pneumacad.ico"
   Delete "$INSTDIR\pneumacad-arquivo.ico"
   Delete "$INSTDIR\Desinstalar.exe"

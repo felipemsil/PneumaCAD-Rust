@@ -130,6 +130,12 @@ impl Updater {
         });
     }
 
+    /// Mostra uma falha na faixa de atualização, como se a pessoa tivesse pedido.
+    pub fn show_failure(&mut self, msg: String) {
+        self.manual = true;
+        self.set(State::Failed(msg));
+    }
+
     pub fn reset(&mut self) {
         self.set(State::Idle);
         self.manual = false;
@@ -141,16 +147,96 @@ pub fn is_installed() -> bool {
     std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(UNINSTALLER).is_file())).unwrap_or(false)
 }
 
-/// Executa o instalador em modo silencioso; ele espera o app fechar e o reabre no fim.
+/// Arquivo que lembra qual versão a atualização foi instalar, para conferir na próxima abertura.
+fn pending_file() -> PathBuf {
+    crate::logs::base_folder().join("atualizacao-pendente.txt")
+}
+
+/// Versão escrita no nome do instalador baixado ("PneumaCAD-setup-0.8.2.exe").
+pub fn version_of_installer(path: &Path) -> Option<String> {
+    let stem = path.file_stem()?.to_str()?;
+    let v = stem.strip_prefix("PneumaCAD-setup-")?;
+    parse_version(v).map(|_| v.to_string())
+}
+
+/// Resultado de uma atualização pendente, comparando a versão pedida com a que está rodando.
+pub fn pending_result(wanted: &str, running: &str) -> Result<String, String> {
+    match (parse_version(wanted), parse_version(running)) {
+        (Some(w), Some(r)) if r >= w => Ok(format!("PneumaCAD atualizado para a versão {running}.")),
+        _ => Err(format!(
+            "a versão {wanted} não foi instalada (continua a {running}). Veja o instalador.log na pasta de registros ou baixe o instalador em github.com/{REPO}/releases."
+        )),
+    }
+}
+
+/// Na abertura: apaga sobras de atualizações anteriores e diz se a última atualização entrou.
+pub fn after_start() -> Option<Result<String, String>> {
+    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
+        if let Ok(list) = std::fs::read_dir(&dir) {
+            for entry in list.flatten() {
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                if name.starts_with("pneumacad.exe.old") && std::fs::remove_file(entry.path()).is_ok() {
+                    log::info!(target: "pneumacad::atualizacao", "Sobra de atualização apagada: {name}");
+                }
+            }
+        }
+    }
+    let file = pending_file();
+    let wanted = std::fs::read_to_string(&file).ok()?.trim().to_string();
+    let _ = std::fs::remove_file(&file);
+    if wanted.is_empty() {
+        return None;
+    }
+    let result = pending_result(&wanted, env!("CARGO_PKG_VERSION"));
+    match &result {
+        Ok(m) => log::info!(target: "pneumacad::atualizacao", "{m}"),
+        Err(e) => log::error!(target: "pneumacad::atualizacao", "A atualização falhou: {e}"),
+    }
+    Some(result)
+}
+
+/// Executa o instalador em modo silencioso; ele espera o app fechar, instala e reabre o app
+/// (também quando falha, para a pessoa ver o aviso).
 pub fn run_installer(path: &Path) -> Result<(), String> {
     if !cfg!(windows) {
         return Err("A instalação automática só existe no Windows.".into());
     }
-    std::process::Command::new(path)
-        .args(["/S", "/RELAUNCH"])
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("Não foi possível iniciar o instalador: {e}"))
+    if let Some(v) = version_of_installer(path) {
+        let file = pending_file();
+        if let Some(dir) = file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&file, v);
+    }
+    let mut cmd = std::process::Command::new(path);
+    cmd.args(["/S", "/RELAUNCH"]);
+    if let Some(dir) = path.parent() {
+        cmd.current_dir(dir);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB);
+        if let Ok(child) = cmd.spawn() {
+            log::info!(target: "pneumacad::atualizacao", "Instalador iniciado (processo {})", child.id());
+            return Ok(());
+        }
+        // Alguns ambientes não deixam sair do grupo de processos; tenta sem isso.
+        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    }
+    match cmd.spawn() {
+        Ok(child) => {
+            log::info!(target: "pneumacad::atualizacao", "Instalador iniciado (processo {})", child.id());
+            Ok(())
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(pending_file());
+            Err(format!("Não foi possível iniciar o instalador: {e}"))
+        }
+    }
 }
 
 /// (maior, menor, correção) de "1.2.3" ou "v1.2.3".
@@ -281,6 +367,15 @@ fn download_to(release: &Release, dir: &Path, progress: &dyn Fn(u64, u64), repai
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn installer_name_and_result() {
+        assert_eq!(version_of_installer(Path::new("C:/t/PneumaCAD-setup-0.8.2.exe")).as_deref(), Some("0.8.2"));
+        assert_eq!(version_of_installer(Path::new("C:/t/outro.exe")), None);
+        assert!(pending_result("0.8.2", "0.8.2").is_ok());
+        assert!(pending_result("0.8.2", "0.9.0").is_ok());
+        assert!(pending_result("0.8.2", "0.8.1").is_err());
+    }
 
     #[test]
     fn versions() {
