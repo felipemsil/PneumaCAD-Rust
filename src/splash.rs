@@ -1,0 +1,130 @@
+//! Tela de carregamento "Planta técnica": à esquerda, uma grade de prancheta onde a rede de ar
+//! (compressor, reservatório, tronco e três descidas) vai sendo desenhada; à direita, o logo,
+//! o nome, a etapa atual e uma barra fina de progresso.
+use crate::{logo, render, theme};
+use eframe::egui::{self, Align2, Color32, FontId, Rect, Shape, Stroke, StrokeKind, TextureHandle, pos2, vec2};
+
+/// Tamanho da janela enquanto a tela de carregamento aparece.
+pub const SIZE: [f32; 2] = [640.0, 360.0];
+/// Tempo mínimo na tela (um clique pula).
+pub const MIN_SECONDS: f32 = 1.4;
+
+const C_BACK: Color32 = theme::hex(0x1b2129);
+const C_BOARD: Color32 = theme::hex(0x18202a);
+const C_ACCENT: Color32 = theme::hex(0x69b2f2);
+const C_TEXT: Color32 = theme::hex(0xeceff3);
+const C_MUTED: Color32 = theme::hex(0x96a0ad);
+const C_TRACK: Color32 = theme::hex(0x303844);
+const C_MAIN: Color32 = theme::hex(0x4fd3e6);
+const C_BRANCH: Color32 = theme::hex(0xeec463);
+
+/// Etapas mostradas conforme o progresso avança (a última pode virar "Abrindo <arquivo>").
+pub const STEPS: [&str; 5] = ["Iniciando", "Preparando os símbolos ISO 1219", "Lendo preferências", "Preparando a área de desenho", "Abrindo o projeto"];
+
+pub fn step_name(progress: f32) -> &'static str {
+    STEPS[((progress * STEPS.len() as f32) as usize).min(STEPS.len() - 1)]
+}
+
+/// Textura do logo (sem fundo), para desenhar sobre a tela escura.
+pub fn logo_texture(ctx: &egui::Context) -> TextureHandle {
+    let side = 192;
+    let image = egui::ColorImage::from_rgba_unmultiplied([side, side], &logo::rgba(side as u32, false));
+    ctx.load_texture("logo-pneumacad", image, egui::TextureOptions::LINEAR)
+}
+
+/// Desenha a tela inteira em `rect` (pensada para 640 × 360).
+pub fn paint(p: &egui::Painter, rect: Rect, progress: f32, step: &str, logo: &TextureHandle) {
+    let progress = progress.clamp(0.0, 1.0);
+    p.rect_filled(rect, 0.0, C_BACK);
+    let left = Rect::from_min_size(rect.min, vec2(rect.width() * 0.52, rect.height()));
+    p.rect_filled(left, 0.0, C_BOARD);
+    // grade da prancheta
+    let step_px = 16.0;
+    let mut i = 0;
+    let mut x = left.min.x;
+    while x <= left.max.x {
+        let c = if i % 5 == 0 { theme::hex(0x26313e) } else { theme::hex(0x1f2833) };
+        p.line_segment([pos2(x, left.min.y), pos2(x, left.max.y)], Stroke::new(1.0, c));
+        x += step_px;
+        i += 1;
+    }
+    i = 0;
+    let mut y = left.min.y;
+    while y <= left.max.y {
+        let c = if i % 5 == 0 { theme::hex(0x26313e) } else { theme::hex(0x1f2833) };
+        p.line_segment([pos2(left.min.x, y), pos2(left.max.x, y)], Stroke::new(1.0, c));
+        y += step_px;
+        i += 1;
+    }
+    // rede: compressor → reservatório → tronco em anel com 3 descidas
+    let o = left.min;
+    let at = |x: f32, y: f32| o + vec2(x, y);
+    let trunk = [at(48.0, 96.0), at(48.0, 64.0), at(300.0, 64.0), at(300.0, 290.0), at(48.0, 290.0), at(48.0, 190.0)];
+    let total: f32 = trunk.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+    let mut remaining = total * (progress * 1.15).min(1.0);
+    let mut drawn = vec![trunk[0]];
+    for w in trunk.windows(2) {
+        let l = (w[1] - w[0]).length();
+        if remaining >= l {
+            drawn.push(w[1]);
+            remaining -= l;
+        } else {
+            drawn.push(w[0] + (w[1] - w[0]) * (remaining / l));
+            break;
+        }
+    }
+    p.add(Shape::line(drawn, Stroke::new(3.0, C_MAIN)));
+    p.line_segment([at(48.0, 96.0), at(48.0, 118.0)], Stroke::new(3.0, C_MAIN));
+    p.line_segment([at(48.0, 146.0), at(48.0, 167.0)], Stroke::new(3.0, C_MAIN));
+    let mut out = Vec::new();
+    render::symbol_scaled(&mut out, "compressor", at(48.0, 132.0), C_TEXT, 0.0, false, 1.3, C_BOARD, 1.25);
+    render::symbol_scaled(&mut out, "receiver", at(48.0, 178.0), C_TEXT, 90.0, false, 1.3, C_BOARD, 1.1);
+    for (k, x) in [110.0, 175.0, 240.0].into_iter().enumerate() {
+        if progress > 0.25 + k as f32 * 0.18 {
+            p.line_segment([at(x, 64.0), at(x, 150.0)], Stroke::new(2.0, C_BRANCH));
+            p.circle_filled(at(x, 64.0), 3.0, C_BRANCH);
+            render::symbol_scaled(&mut out, "valve", at(x, 116.0), C_TEXT, 90.0, false, 1.2, C_BOARD, 0.9);
+            render::symbol_scaled(&mut out, "consumer", at(x, 158.0), C_TEXT, 0.0, false, 1.2, C_BOARD, 0.9);
+        }
+    }
+    p.extend(out);
+    // lado direito: logo, nome, etapa e barra
+    let tx = left.max.x + 34.0;
+    let side = 64.0;
+    p.image(
+        logo.id(),
+        Rect::from_min_size(pos2(tx - 4.0, rect.min.y + 34.0), vec2(side, side)),
+        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+        Color32::WHITE,
+    );
+    p.text(pos2(tx, rect.min.y + 112.0), Align2::LEFT_TOP, "PneumaCAD", FontId::proportional(30.0), C_TEXT);
+    p.text(pos2(tx + 1.0, rect.min.y + 152.0), Align2::LEFT_TOP, "Projeto de redes de ar comprimido", FontId::proportional(13.5), C_MUTED);
+    let bar_w = rect.max.x - tx - 34.0;
+    let step = elide(p, step, bar_w, 12.0);
+    p.text(pos2(tx + 1.0, rect.max.y - 66.0), Align2::LEFT_TOP, step, FontId::proportional(12.0), C_TEXT);
+    let bar = Rect::from_min_size(pos2(tx, rect.max.y - 42.0), vec2(bar_w, 3.0));
+    p.rect_filled(bar, 1.5, C_TRACK);
+    if progress > 0.0 {
+        p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * progress, bar.height())), 1.5, C_ACCENT);
+    }
+    let version = format!("versão {}", env!("CARGO_PKG_VERSION"));
+    p.text(pos2(rect.max.x - 34.0, rect.max.y - 22.0), Align2::RIGHT_CENTER, version, FontId::proportional(10.5), C_MUTED);
+    p.rect_stroke(rect.shrink(0.5), 0.0, Stroke::new(1.0, theme::hex(0x3c4654)), StrokeKind::Inside);
+}
+
+/// Corta o texto com reticências para caber em `width` (nomes de arquivo longos).
+fn elide(p: &egui::Painter, text: &str, width: f32, size: f32) -> String {
+    let fits = |t: &str| p.layout_no_wrap(t.to_owned(), FontId::proportional(size), C_TEXT).size().x <= width;
+    if fits(text) {
+        return text.to_owned();
+    }
+    let mut chars: Vec<char> = text.chars().collect();
+    while chars.len() > 1 {
+        chars.pop();
+        let t: String = chars.iter().collect::<String>() + "…";
+        if fits(&t) {
+            return t;
+        }
+    }
+    "…".to_owned()
+}

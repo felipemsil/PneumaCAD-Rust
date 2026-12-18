@@ -1,0 +1,40 @@
+# Ao enviar uma tag vX.Y.Z (igual à versão do Cargo.toml), monta o PneumaCAD no Windows,
+# gera o instalador e cria a versão no GitHub Releases com o PneumaCAD-setup-x64.exe anexado,
+# que é o que a atualização automática das cópias instaladas procura.
+name: Publicar versão
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Conferir versão da tag
+        shell: bash
+        run: |
+          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          test "v$v" = "${GITHUB_REF_NAME}" || { echo "Tag ${GITHUB_REF_NAME} diferente de v$v (Cargo.toml)"; exit 1; }
+      - run: cargo test --release
+      - run: cargo build --release
+      - name: Instalador
+        shell: bash
+        run: |
+          command -v makensis || choco install nsis -y --no-progress
+          export PATH="$PATH:/c/Program Files (x86)/NSIS"
+          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          root=$(pwd -W)
+          mkdir -p target/instalador
+          makensis -V2 -DVERSION="$v" -DEXE="$root/target/release/pneumacad.exe" -DICONS="$root/assets" \
+            -DOUTFILE="$root/target/instalador/PneumaCAD-setup-x64.exe" installer/pneumacad.nsi
+      - name: Criar a versão
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" target/instalador/PneumaCAD-setup-x64.exe --title "PneumaCAD ${GITHUB_REF_NAME#v}" --generate-notes

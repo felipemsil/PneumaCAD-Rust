@@ -1,0 +1,796 @@
+{
+  "format": "pneumacad",
+  "version": 1,
+  "units": "m",
+  "title": "Fábrica modelo • Rede de distribuição",
+  "network_type": "ring",
+  "settings": {
+    "grid_m": 0.1,
+    "pressure_kgf_cm2": 9.0,
+    "drop_kgf_cm2": 0.3,
+    "expansion_percent": 60.0,
+    "source_file": "eca0001_-_aula_03_04.pptx",
+    "source_slides": "17–28, 33–45 e 46–60",
+    "purchase_margin_percent": 0.0,
+    "locked_layers": []
+  },
+  "elements": [
+    {
+      "id": "c6ec4c57d34c4c03958bf4fbac561f57",
+      "kind": "room",
+      "layer": "building",
+      "points": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          60.0,
+          36.0
+        ]
+      ],
+      "props": {
+        "label": ""
+      }
+    },
+    {
+      "id": "1abcbdbb29ef4fe7a36bfe0aa496af70",
+      "kind": "wall",
+      "layer": "building",
+      "points": [
+        [
+          12.0,
+          0.0
+        ],
+        [
+          12.0,
+          11.0
+        ]
+      ],
+      "props": {
+        "label": ""
+      }
+    },
+    {
+      "id": "d4bccbff5e3f4c14b03af5080611f4d1",
+      "kind": "wall",
+      "layer": "building",
+      "points": [
+        [
+          12.0,
+          15.0
+        ],
+        [
+          12.0,
+          36.0
+        ]
+      ],
+      "props": {
+        "label": ""
+      }
+    },
+    {
+      "id": "f7a34732f3944b92a7839112e3cfd2f2",
+      "kind": "wall",
+      "layer": "building",
+      "points": [
+        [
+          46.0,
+          0.0
+        ],
+        [
+          46.0,
+          13.0
+        ]
+      ],
+      "props": {
+        "label": ""
+      }
+    },
+    {
+      "id": "3a5692f374cc49ec91538dee6b8549bf",
+      "kind": "wall",
+      "layer": "building",
+      "points": [
+        [
+          46.0,
+          17.0
+        ],
+        [
+          46.0,
+          36.0
+        ]
+      ],
+      "props": {
+        "label": ""
+      }
+    },
+    {
+      "id": "26a15f8a14354deeb563c1bc31af467f",
+      "kind": "text",
+      "layer": "annotations",
+      "points": [
+        [
+          6.0,
+          3.0
+        ]
+      ],
+      "props": {
+        "label": "CENTRAL DE AR"
+      }
+    },
+    {
+      "id": "7438aaa490b54af297f719c267a41a52",
+      "kind": "text",
+      "layer": "annotations",
+      "points": [
+        [
+          29.0,
+          3.0
+        ]
+      ],
+      "props": {
+        "label": "PRODUÇÃO"
+      }
+    },
+    {
+      "id": "cf59d4778012466cb533951105e29ffa",
+      "kind": "text",
+      "layer": "annotations",
+      "points": [
+        [
+          53.0,
+          3.0
+        ]
+      ],
+      "props": {
+        "label": "EXPEDIÇÃO"
+      }
+    },
+    {
+      "id": "699b83c4bcaf4190bf7c4df4551f83e1",
+      "kind": "text",
+      "layer": "annotations",
+      "points": [
+        [
+          6.0,
+          31.0
+        ]
+      ],
+      "props": {
+        "label": "TRATAMENTO"
+      }
+    },
+    {
+      "id": "7fcfd50c8dfc4da5906f27a62930d783",
+      "kind": "text",
+      "layer": "annotations",
+      "points": [
+        [
+          30.0,
+          33.0
+        ]
+      ],
+      "props": {
+        "label": "PLANTA ILUSTRATIVA  •  60 × 36 m"
+      }
+    },
+    {
+      "id": "29dcb4a15f2643d9b17eada18544ab8c",
+      "kind": "pipe",
+      "layer": "main",
+      "points": [
+        [
+          8.0,
+          8.0
+        ],
+        [
+          54.0,
+          8.0
+        ]
+      ],
+      "props": {
+        "label": "T01",
+        "nominal": "3",
+        "material": "Aço",
+        "height_m": 3.0,
+        "slope_percent": 1.0,
+        "flow_m3h": 0.0
+      }
+    },
+    {
+      "id": "44a0f52aa76c4b659a144db11ec0ecb8",
+      "kind": "pipe",
+      "layer": "main",
+      "points": [
+        [
+          54.0,
+          8.0
+        ],
+        [
+          54.0,
+          27.0
+        ]
+      ],
+      "props": {
+        "label": "T02",
+        "nominal": "3",
+        "material": "Aço",
+        "height_m": 3.0,
+        "slope_percent": 1.0,
+        "flow_m3h": 0.0
+      }
+    },
+    {
+      "id": "b4ab222c0aad46deaed6d8d6a0b0357e",
+      "kind": "pipe",
+      "layer": "main",
+      "points": [
+        [
+          54.0,
+          27.0
+        ],
+        [
+          8.0,
+          27.0
+        ]
+      ],
+      "props": {
+        "label": "T03",
+        "nominal": "3",
+        "material": "Aço",
+        "height_m": 3.0,
+        "slope_percent": 1.0,
+        "flow_m3h": 0.0
+      }
+    },
+    {
+      "id": "ac5d2983a9e243e3818979b6ac886e55",
+      "kind": "pipe",
+      "layer": "main",
+      "points": [
+        [
+          8.0,
+          27.0
+        ],
+        [
+          8.0,
+          8.0
+        ]
+      ],
+      "props": {
+        "label": "T04",
+        "nominal": "3",
+        "material": "Aço",
+        "height_m": 3.0,
+        "slope_percent": 1.0,
+        "flow_m3h": 0.0
+      }
+    },
+    {
+      "id": "094d059f7ec94f81acbc3003aa3050dc",
+      "kind": "compressor",
+      "layer": "equipment",
+      "points": [
+        [
+          3.0,
+          20.0
+        ]
+      ],
+      "props": {
+        "label": "0P1",
+        "rotation": 90
+      }
+    },
+    {
+      "id": "aead1eb407134ac4b633d78557d6c5ae",
+      "kind": "receiver",
+      "layer": "equipment",
+      "points": [
+        [
+          3.0,
+          24.0
+        ]
+      ],
+      "props": {
+        "label": "0Z1",
+        "rotation": 90
+      }
+    },
+    {
+      "id": "d01c4ddab8be493c99bb050da0403843",
+      "kind": "dryer",
+      "layer": "equipment",
+      "points": [
+        [
+          3.0,
+          27.0
+        ]
+      ],
+      "props": {
+        "label": "0Z2",
+        "rotation": 0
+      }
+    },
+    {
+      "id": "acfabcfafaf643ee8a7b431d585d9722",
+      "kind": "filter",
+      "layer": "equipment",
+      "points": [
+        [
+          6.0,
+          27.0
+        ]
+      ],
+      "props": {
+        "label": "0Z3",
+        "rotation": 0
+      }
+    },
+    {
+      "id": "0607effc5410471a9d5ed374e821bba8",
+      "kind": "pipe",
+      "layer": "main",
+      "points": [
+        [
+          3.0,
+          20.0
+        ],
+        [
+          3.0,
+          24.0
+        ]
+      ],
+      "props": {
+        "label": "",
+        "nominal": "3",
+        "material": "Aço",
+        "height_m": 3.0,
+        "slope_percent": 1.0,
+        "flow_m3h": 0.0
+      }
+    },
+    {
+      "id": "b18374b64a8b4df49387212053496404",
+      "kind": "pipe",
+      "layer": "main",
+      "points": [
+        [
+          3.0,
+          24.0
+        ],
+        [
+          3.0,
+          27.0
+        ]
+      ],
+      "props": {
+        "label": "",
+        "nominal": "3",
+        "material": "Aço",
+        "height_m": 3.0,
+        "slope_percent": 1.0,
+        "flow_m3h": 0.0
+      }
+    },
+    {
+      "id": "6f0c4780914e4809b110264b872ec089",
+      "kind": "pipe",
+      "layer": "main",
+      "points": [
+        [
+          3.0,
+          27.0
+        ],
+        [
+          8.0,
+          27.0
+        ]
+      ],
+      "props": {
+        "label": "",
+        "nominal": "3",
+        "material": "Aço",
+        "height_m": 3.0,
+        "slope_percent": 1.0,
+        "flow_m3h": 0.0
+      }
+    },
+    {
+      "id": "3b886af03c8942509dd7420de0a2f6d9",
+      "kind": "branch",
+      "layer": "branch",
+      "points": [
+        [
+          18.0,
+          8.0
+        ],
+        [
+          18.0,
+          17.0
+        ]
+      ],
+      "props": {
+        "label": "L01",
+        "nominal": "3/4",
+        "material": "Aço",
+        "height_m": 3.0,
+        "slope_percent": 1.0,
+        "flow_m3h": 60.0
+      }
+    },
+    {
+      "id": "30a706b8b1ee47a28c36971396a9f559",
+      "kind": "valve",
+      "layer": "equipment",
+      "points": [
+        [
+          18.0,
+          10.0
+        ]
+      ],
+      "props": {
+        "label": "1V1",
+        "rotation": 90
+      }
+    },
+    {
+      "id": "43a1ae862a6343338ba308c5b345657d",
+      "kind": "regulator",
+      "layer": "equipment",
+      "points": [
+        [
+          18.0,
+          14.0
+        ]
+      ],
+      "props": {
+        "label": "1V2",
+        "rotation": 90
+      }
+    },
+    {
+      "id": "441b5a3c61874d44ba8e76beb32e74f4",
+      "kind": "consumer",
+      "layer": "equipment",
+      "points": [
+        [
+          18.0,
+          17.0
+        ]
+      ],
+      "props": {
+        "label": "PC01",
+        "flow_m3h": 60.0,
+        "rotation": 0
+      }
+    },
+    {
+      "id": "bbdc3162de5f412ba5b28686802aae08",
+      "kind": "branch",
+      "layer": "branch",
+      "points": [
+        [
+          26.0,
+          8.0
+        ],
+        [
+          26.0,
+          17.0
+        ]
+      ],
+      "props": {
+        "label": "L02",
+        "nominal": "3/4",
+        "material": "Aço",
+        "height_m": 3.0,
+        "slope_percent": 1.0,
+        "flow_m3h": 60.0
+      }
+    },
+    {
+      "id": "e0416c4e69014d6dbcc2e996278dc4a2",
+      "kind": "valve",
+      "layer": "equipment",
+      "points": [
+        [
+          26.0,
+          10.0
+        ]
+      ],
+      "props": {
+        "label": "2V1",
+        "rotation": 90
+      }
+    },
+    {
+      "id": "0d141b19e74e459ca67698a7a897e177",
+      "kind": "regulator",
+      "layer": "equipment",
+      "points": [
+        [
+          26.0,
+          14.0
+        ]
+      ],
+      "props": {
+        "label": "2V2",
+        "rotation": 90
+      }
+    },
+    {
+      "id": "0b34676f44e64818a3f79d4764026d10",
+      "kind": "consumer",
+      "layer": "equipment",
+      "points": [
+        [
+          26.0,
+          17.0
+        ]
+      ],
+      "props": {
+        "label": "PC02",
+        "flow_m3h": 60.0,
+        "rotation": 0
+      }
+    },
+    {
+      "id": "645225939aca4cdabb8d65d89e7bc58e",
+      "kind": "branch",
+      "layer": "branch",
+      "points": [
+        [
+          34.0,
+          8.0
+        ],
+        [
+          34.0,
+          17.0
+        ]
+      ],
+      "props": {
+        "label": "L03",
+        "nominal": "3/4",
+        "material": "Aço",
+        "height_m": 3.0,
+        "slope_percent": 1.0,
+        "flow_m3h": 60.0
+      }
+    },
+    {
+      "id": "7d45df8a28214c89af8ac695bd92bf11",
+      "kind": "valve",
+      "layer": "equipment",
+      "points": [
+        [
+          34.0,
+          10.0
+        ]
+      ],
+      "props": {
+        "label": "3V1",
+        "rotation": 90
+      }
+    },
+    {
+      "id": "cf716145cf9845b5995afd4bf177842f",
+      "kind": "regulator",
+      "layer": "equipment",
+      "points": [
+        [
+          34.0,
+          14.0
+        ]
+      ],
+      "props": {
+        "label": "3V2",
+        "rotation": 90
+      }
+    },
+    {
+      "id": "eb519c3700254010a8273cfd71203a8a",
+      "kind": "consumer",
+      "layer": "equipment",
+      "points": [
+        [
+          34.0,
+          17.0
+        ]
+      ],
+      "props": {
+        "label": "PC03",
+        "flow_m3h": 60.0,
+        "rotation": 0
+      }
+    },
+    {
+      "id": "b7c7ca66f82a4b18b9fed70a4e26d261",
+      "kind": "branch",
+      "layer": "branch",
+      "points": [
+        [
+          42.0,
+          8.0
+        ],
+        [
+          42.0,
+          17.0
+        ]
+      ],
+      "props": {
+        "label": "L04",
+        "nominal": "3/4",
+        "material": "Aço",
+        "height_m": 3.0,
+        "slope_percent": 1.0,
+        "flow_m3h": 60.0
+      }
+    },
+    {
+      "id": "8e38458a1d2f485990d85fd055a9f3f3",
+      "kind": "valve",
+      "layer": "equipment",
+      "points": [
+        [
+          42.0,
+          10.0
+        ]
+      ],
+      "props": {
+        "label": "4V1",
+        "rotation": 90
+      }
+    },
+    {
+      "id": "94ea11d9e0294c84b300501a82ffcbfa",
+      "kind": "regulator",
+      "layer": "equipment",
+      "points": [
+        [
+          42.0,
+          14.0
+        ]
+      ],
+      "props": {
+        "label": "4V2",
+        "rotation": 90
+      }
+    },
+    {
+      "id": "3632ee4020de4393a64f90dab06700e5",
+      "kind": "consumer",
+      "layer": "equipment",
+      "points": [
+        [
+          42.0,
+          17.0
+        ]
+      ],
+      "props": {
+        "label": "PC04",
+        "flow_m3h": 60.0,
+        "rotation": 0
+      }
+    },
+    {
+      "id": "168b44f6b58b46b78f3724f4d0699757",
+      "kind": "branch",
+      "layer": "branch",
+      "points": [
+        [
+          52.0,
+          8.0
+        ],
+        [
+          52.0,
+          17.0
+        ]
+      ],
+      "props": {
+        "label": "L05",
+        "nominal": "3/4",
+        "material": "Aço",
+        "height_m": 3.0,
+        "slope_percent": 1.0,
+        "flow_m3h": 60.0
+      }
+    },
+    {
+      "id": "846c414d5db3499faf758e0bef76aa96",
+      "kind": "valve",
+      "layer": "equipment",
+      "points": [
+        [
+          52.0,
+          10.0
+        ]
+      ],
+      "props": {
+        "label": "5V1",
+        "rotation": 90
+      }
+    },
+    {
+      "id": "14ee04d7c3b541bbb24c551d7b9802e8",
+      "kind": "regulator",
+      "layer": "equipment",
+      "points": [
+        [
+          52.0,
+          14.0
+        ]
+      ],
+      "props": {
+        "label": "5V2",
+        "rotation": 90
+      }
+    },
+    {
+      "id": "fa845ae2ba0e42d996753b3f277c0855",
+      "kind": "consumer",
+      "layer": "equipment",
+      "points": [
+        [
+          52.0,
+          17.0
+        ]
+      ],
+      "props": {
+        "label": "PC05",
+        "flow_m3h": 60.0,
+        "rotation": 0
+      }
+    },
+    {
+      "id": "1c2b8add8ef742d09bd352841bfd0bbc",
+      "kind": "drain",
+      "layer": "equipment",
+      "points": [
+        [
+          54.0,
+          27.0
+        ]
+      ],
+      "props": {
+        "label": "0Z4",
+        "rotation": 0
+      }
+    },
+    {
+      "id": "dd847ee374bf4df0a78f6a0764ff7e95",
+      "kind": "dimension",
+      "layer": "dimensions",
+      "points": [
+        [
+          0.0,
+          39.0
+        ],
+        [
+          60.0,
+          39.0
+        ]
+      ],
+      "props": {
+        "label": ""
+      }
+    },
+    {
+      "id": "8c12f24169ae438597d589eb767abeae",
+      "kind": "dimension",
+      "layer": "dimensions",
+      "points": [
+        [
+          -3.0,
+          0.0
+        ],
+        [
+          -3.0,
+          36.0
+        ]
+      ],
+      "props": {
+        "label": ""
+      }
+    }
+  ]
+}

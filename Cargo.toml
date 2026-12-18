@@ -1,0 +1,40 @@
+[package]
+name = "pneumacad"
+version = "0.5.0"
+edition = "2024"
+description = "PneumaCAD em Rust: projeto de redes de ar comprimido"
+license = "MIT"
+
+[lib]
+name = "pneumacad"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pneumacad"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "persistence", "wayland", "x11"] }
+log = "0.4"
+rfd = "0.18"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "win-system-proxy"] }
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[build-dependencies]
+embed-resource = "3"
