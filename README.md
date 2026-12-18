@@ -42,7 +42,7 @@ Para publicar uma versão nova:
 2. Crie e envie a tag com o mesmo número: `git tag v0.6.0` e `git push origin v0.6.0`.
 3. O workflow `.github/workflows/publicar-versao.yml` roda os testes no Windows, monta o `.exe` e o instalador e cria a versão com o `PneumaCAD-setup-x64.exe` anexado. As cópias instaladas encontram a versão na próxima abertura.
 
-Sem o workflow, dá para fazer à mão: `installer/build.sh` e `gh release create v0.6.0 target/instalador/PneumaCAD-setup-x64.exe`.
+Pelo site também funciona: em **Releases › Draft a new release**, crie a tag `v0.6.0`, anexe o `PneumaCAD-setup-x64.exe` (gerado por `installer/build.sh`) e publique; o workflow troca o anexo pelo instalador montado no Windows.
 
 O executável não é assinado, então o Windows SmartScreen pode avisar na primeira vez ("Mais informações › Executar assim mesmo").
 

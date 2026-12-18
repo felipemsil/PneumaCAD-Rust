@@ -37,4 +37,10 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${GITHUB_REF_NAME}" target/instalador/PneumaCAD-setup-x64.exe --title "PneumaCAD ${GITHUB_REF_NAME#v}" --generate-notes
+        run: |
+          # Se a versão já foi criada pelo site do GitHub, só troca o instalador anexado.
+          if gh release view "${GITHUB_REF_NAME}" > /dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" target/instalador/PneumaCAD-setup-x64.exe --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" target/instalador/PneumaCAD-setup-x64.exe --title "PneumaCAD ${GITHUB_REF_NAME#v}" --generate-notes
+          fi
