@@ -1,6 +1,7 @@
-//! Tela de carregamento "Planta técnica": à esquerda, uma grade de prancheta onde a rede de ar
-//! (compressor, reservatório, tronco e três descidas) vai sendo desenhada; à direita, o logo,
-//! o nome, a etapa atual e uma barra fina de progresso.
+//! Tela de carregamento no mesmo formato da do EletroSim (janela pequena de 640 × 360, sem bordas):
+//! à esquerda, numa grade de prancheta, a rede de ar (compressor, reservatório, tronco e três
+//! descidas) vai sendo desenhada e, no fim, pressuriza: o tronco clareia e os consumos acendem.
+//! À direita, o logo, o nome, a etapa atual e uma barra fina de progresso.
 use crate::{logo, render, theme};
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Shape, Stroke, StrokeKind, TextureHandle, pos2, vec2};
 
@@ -15,7 +16,9 @@ const C_ACCENT: Color32 = theme::hex(0x69b2f2);
 const C_TEXT: Color32 = theme::hex(0xeceff3);
 const C_MUTED: Color32 = theme::hex(0x96a0ad);
 const C_TRACK: Color32 = theme::hex(0x303844);
-const C_MAIN: Color32 = theme::hex(0x4fd3e6);
+const C_MAIN: Color32 = theme::hex(0x3aa9b9);
+/// Tronco com ar, no fim da animação.
+const C_MAIN_ON: Color32 = theme::hex(0x4fd3e6);
 const C_BRANCH: Color32 = theme::hex(0xeec463);
 
 /// Etapas mostradas conforme o progresso avança (a última pode virar "Abrindo <arquivo>").
@@ -38,12 +41,12 @@ pub fn paint(p: &egui::Painter, rect: Rect, progress: f32, step: &str, logo: &Te
     p.rect_filled(rect, 0.0, C_BACK);
     let left = Rect::from_min_size(rect.min, vec2(rect.width() * 0.52, rect.height()));
     p.rect_filled(left, 0.0, C_BOARD);
-    // grade da prancheta
-    let step_px = 16.0;
+    // grade da prancheta, no mesmo passo de 10 px da placa do EletroSim
+    let step_px = 10.0;
     let mut i = 0;
     let mut x = left.min.x;
     while x <= left.max.x {
-        let c = if i % 5 == 0 { theme::hex(0x26313e) } else { theme::hex(0x1f2833) };
+        let c = if i % 5 == 0 { theme::hex(0x26313e) } else { theme::hex(0x1e2731) };
         p.line_segment([pos2(x, left.min.y), pos2(x, left.max.y)], Stroke::new(1.0, c));
         x += step_px;
         i += 1;
@@ -51,17 +54,22 @@ pub fn paint(p: &egui::Painter, rect: Rect, progress: f32, step: &str, logo: &Te
     i = 0;
     let mut y = left.min.y;
     while y <= left.max.y {
-        let c = if i % 5 == 0 { theme::hex(0x26313e) } else { theme::hex(0x1f2833) };
+        let c = if i % 5 == 0 { theme::hex(0x26313e) } else { theme::hex(0x1e2731) };
         p.line_segment([pos2(left.min.x, y), pos2(left.max.x, y)], Stroke::new(1.0, c));
         y += step_px;
         i += 1;
     }
-    // rede: compressor → reservatório → tronco em anel com 3 descidas
+    // rede: compressor → reservatório → tronco em anel com 3 descidas. O traçado anda até 90 %;
+    // no fim a rede "pressuriza": o tronco clareia e os pontos de consumo acendem em azul.
     let o = left.min;
     let at = |x: f32, y: f32| o + vec2(x, y);
+    let draw = (progress / 0.9).min(1.0);
+    let on = progress >= 0.93;
+    let glow = ((progress - 0.93) / 0.07).clamp(0.0, 1.0);
+    let main = if on { C_MAIN_ON } else { C_MAIN };
     let trunk = [at(48.0, 96.0), at(48.0, 64.0), at(300.0, 64.0), at(300.0, 290.0), at(48.0, 290.0), at(48.0, 190.0)];
     let total: f32 = trunk.windows(2).map(|w| (w[1] - w[0]).length()).sum();
-    let mut remaining = total * (progress * 1.15).min(1.0);
+    let mut remaining = total * draw;
     let mut drawn = vec![trunk[0]];
     for w in trunk.windows(2) {
         let l = (w[1] - w[0]).length();
@@ -73,18 +81,27 @@ pub fn paint(p: &egui::Painter, rect: Rect, progress: f32, step: &str, logo: &Te
             break;
         }
     }
-    p.add(Shape::line(drawn, Stroke::new(3.0, C_MAIN)));
-    p.line_segment([at(48.0, 96.0), at(48.0, 118.0)], Stroke::new(3.0, C_MAIN));
-    p.line_segment([at(48.0, 146.0), at(48.0, 167.0)], Stroke::new(3.0, C_MAIN));
+    p.add(Shape::line(drawn, Stroke::new(2.5, main)));
+    p.line_segment([at(48.0, 96.0), at(48.0, 118.0)], Stroke::new(2.5, main));
+    p.line_segment([at(48.0, 146.0), at(48.0, 167.0)], Stroke::new(2.5, main));
     let mut out = Vec::new();
     render::symbol_scaled(&mut out, "compressor", at(48.0, 132.0), C_TEXT, 0.0, false, 1.3, C_BOARD, 1.25);
     render::symbol_scaled(&mut out, "receiver", at(48.0, 178.0), C_TEXT, 90.0, false, 1.3, C_BOARD, 1.1);
     for (k, x) in [110.0, 175.0, 240.0].into_iter().enumerate() {
-        if progress > 0.25 + k as f32 * 0.18 {
-            p.line_segment([at(x, 64.0), at(x, 150.0)], Stroke::new(2.0, C_BRANCH));
-            p.circle_filled(at(x, 64.0), 3.0, C_BRANCH);
-            render::symbol_scaled(&mut out, "valve", at(x, 116.0), C_TEXT, 90.0, false, 1.2, C_BOARD, 0.9);
-            render::symbol_scaled(&mut out, "consumer", at(x, 158.0), C_TEXT, 0.0, false, 1.2, C_BOARD, 0.9);
+        // cada descida aparece quando o tronco passa por ela
+        let appear = 0.22 + k as f32 * 0.07;
+        if draw < appear {
+            continue;
+        }
+        let alpha = ((draw - appear) / 0.08).clamp(0.0, 1.0);
+        let ink = C_TEXT.gamma_multiply(alpha);
+        p.line_segment([at(x, 64.0), at(x, 150.0)], Stroke::new(2.0, C_BRANCH.gamma_multiply(alpha)));
+        p.circle_filled(at(x, 64.0), 3.0, C_BRANCH.gamma_multiply(alpha));
+        render::symbol_scaled(&mut out, "valve", at(x, 116.0), ink, 90.0, false, 1.2, C_BOARD, 0.9);
+        render::symbol_scaled(&mut out, "consumer", at(x, 158.0), ink, 0.0, false, 1.2, C_BOARD, 0.9);
+        if on {
+            out.push(Shape::circle_filled(at(x, 158.0), 9.0 + 4.0 * glow, C_ACCENT.gamma_multiply(0.22 * glow)));
+            out.push(Shape::circle_filled(at(x, 158.0), 3.2, C_ACCENT));
         }
     }
     p.extend(out);

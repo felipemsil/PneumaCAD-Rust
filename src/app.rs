@@ -244,6 +244,10 @@ pub struct PneumaApp {
     recent_filter: String,
     /// Miniaturas da tela de início, por arquivo (refeitas quando o arquivo muda).
     thumbs: HashMap<PathBuf, Thumb>,
+    /// Miniaturas sendo lidas em segundo plano, para a tela não travar com arquivos grandes.
+    thumbs_loading: HashSet<PathBuf>,
+    thumbs_tx: std::sync::mpsc::Sender<(PathBuf, Thumb)>,
+    thumbs_rx: std::sync::mpsc::Receiver<(PathBuf, Thumb)>,
     start_logo: Option<egui::TextureHandle>,
     log_open: bool,
     log_level: log::Level,
@@ -344,6 +348,7 @@ impl PneumaApp {
             updater.check(false, move || ctx.request_repaint());
             last_update_check = now;
         }
+        let (thumbs_tx, thumbs_rx) = std::sync::mpsc::channel();
         let app = PneumaApp {
             page: Page::Start,
             doc: None,
@@ -363,6 +368,9 @@ impl PneumaApp {
             recents,
             recent_filter: String::new(),
             thumbs: HashMap::new(),
+            thumbs_loading: HashSet::new(),
+            thumbs_tx,
+            thumbs_rx,
             start_logo: None,
             log_open: false,
             log_level: log::Level::Info,
@@ -405,7 +413,8 @@ impl PneumaApp {
             let rect = ui.max_rect();
             splash::paint(ui.painter(), rect, progress, &step, &state.logo);
         });
-        if progress < 1.0 && !skip {
+        // Segura o desenho pronto um instante, como o EletroSim (barra cheia em MIN_SECONDS).
+        if progress < 1.1 && !skip {
             ctx.request_repaint();
             return;
         }
@@ -2599,18 +2608,24 @@ impl PneumaApp {
             .cloned()
             .collect();
 
-        // Miniaturas: lidas uma vez e refeitas quando o arquivo muda; no máximo duas por quadro.
-        let mut loaded = 0;
+        // Miniaturas: lidas em segundo plano uma vez por arquivo e refeitas quando o arquivo muda.
+        while let Ok((p, t)) = self.thumbs_rx.try_recv() {
+            self.thumbs_loading.remove(&p);
+            self.thumbs.insert(p, t);
+        }
         for p in &items {
+            if self.thumbs_loading.contains(p) {
+                continue;
+            }
             let modified = std::fs::metadata(p).and_then(|m| m.modified()).ok();
-            let stale = self.thumbs.get(p).is_none_or(|t| t.modified != modified);
-            if stale && modified.is_some() {
-                if loaded == 2 {
-                    ctx.request_repaint();
-                    break;
-                }
-                self.thumbs.insert(p.clone(), Thumb { modified, mini: thumb_of(p) });
-                loaded += 1;
+            if modified.is_some() && self.thumbs.get(p).is_none_or(|t| t.modified != modified) {
+                self.thumbs_loading.insert(p.clone());
+                let (tx, path, c) = (self.thumbs_tx.clone(), p.clone(), ctx.clone());
+                std::thread::spawn(move || {
+                    let mini = thumb_of(&path);
+                    let _ = tx.send((path, Thumb { modified, mini }));
+                    c.request_repaint();
+                });
             }
         }
 
@@ -2639,7 +2654,7 @@ impl PneumaApp {
                     let path = &items[i - 1];
                     let exists = path.exists();
                     let thumb = self.thumbs.get(path);
-                    project_card(ui.painter(), rect, resp.hovered() && exists, path, thumb.and_then(|t| t.mini.as_ref()), thumb.and_then(|t| t.modified), exists);
+                    project_card(ui.painter(), rect, resp.hovered() && exists, path, thumb.map(|t| t.mini.as_ref()), thumb.and_then(|t| t.modified), exists);
                     let resp = resp.on_hover_text(path.to_string_lossy());
                     resp.context_menu(|ui| {
                         if ui.add_enabled(exists, egui::Button::new("Abrir")).clicked() {
@@ -3869,7 +3884,8 @@ fn project_card(
     rect: Rect,
     hovered: bool,
     path: &Path,
-    mini: Option<&render::Mini>,
+    // None enquanto a miniatura ainda está sendo lida.
+    mini: Option<Option<&render::Mini>>,
     modified: Option<std::time::SystemTime>,
     exists: bool,
 ) {
@@ -3890,12 +3906,13 @@ fn project_card(
     }
     clip.extend(dots);
     match (exists, mini) {
-        (true, Some(m)) => {
+        (true, None) => {}
+        (true, Some(Some(m))) => {
             let mut out = vec![];
             render::draw_mini(&mut out, m, top.shrink2(vec2(8.0, 6.0)), theme::BACKGROUND);
             clip.extend(out);
         }
-        (true, None) => {
+        (true, Some(None)) => {
             clip.text(top.center(), Align2::CENTER_CENTER, "Sem desenho", FontId::proportional(12.0), theme::OVERLAY_TEXT);
         }
         (false, _) => {
