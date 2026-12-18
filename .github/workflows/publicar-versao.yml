@@ -1,6 +1,6 @@
 # Publica uma versão no GitHub Releases com o PneumaCAD-setup-x64.exe anexado, que é o que a
 # atualização automática das cópias instaladas procura. Roda em dois casos:
-#  - quando a versão do Cargo.toml muda na main e ainda não existe a tag vX.Y.Z: cria a tag e a versão;
+#  - quando a versão do Cargo.toml (ou este arquivo) muda na main e ainda não existe a tag vX.Y.Z: cria a tag e a versão;
 #  - quando alguém envia uma tag vX.Y.Z à mão (ou cria a versão pelo site): monta e anexa o instalador.
 # Se a versão já existir, só troca o instalador anexado; nada é criado em dobro.
 name: Publicar versão
@@ -8,7 +8,7 @@ name: Publicar versão
 on:
   push:
     branches: [main]
-    paths: ["Cargo.toml"]
+    paths: ["Cargo.toml", ".github/workflows/publicar-versao.yml"]
     tags: ["v*"]
 
 permissions:
@@ -46,8 +46,15 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       - if: steps.versao.outputs.seguir == 'sim'
         run: cargo test --release
-      - if: steps.versao.outputs.seguir == 'sim'
-        run: cargo build --release
+      - name: Montar o .exe
+        if: steps.versao.outputs.seguir == 'sim'
+        shell: bash
+        run: |
+          # Pega o caminho do .exe que o próprio cargo informa (a pasta de saída muda entre versões do cargo).
+          exe=$(cargo build --release --bin pneumacad --message-format=json-render-diagnostics \
+            | jq -r 'select(.reason=="compiler-artifact" and .executable != null) | .executable' | tail -1)
+          test -f "$exe" || { echo "Não achei o .exe montado ($exe)"; exit 1; }
+          echo "EXE_PATH=$(cygpath -m "$exe")" >> "$GITHUB_ENV"
       - name: Instalador
         if: steps.versao.outputs.seguir == 'sim'
         shell: bash
@@ -57,7 +64,7 @@ jobs:
           v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           root=$(pwd -W)
           mkdir -p target/instalador
-          makensis -V2 -DVERSION="$v" -DEXE="$root/target/release/pneumacad.exe" -DICONS="$root/assets" \
+          makensis -V2 -DVERSION="$v" -DEXE="$EXE_PATH" -DICONS="$root/assets" \
             -DOUTFILE="$root/target/instalador/PneumaCAD-setup-x64.exe" installer/pneumacad.nsi
       - name: Criar a versão
         if: steps.versao.outputs.seguir == 'sim'
