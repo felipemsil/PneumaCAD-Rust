@@ -8,7 +8,7 @@ use crate::render::{self, NetCache, Scene, View};
 use crate::{dxf, edit_ops, elements, engineering, fmt, logs, splash, symbols, theme, update};
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, Key, KeyboardShortcut, Layout, Margin, Modifiers, Pos2, Rect, RichText,
-    Sense, Shape, Stroke, TextEdit, Vec2, vec2,
+    Sense, Shape, Stroke, TextEdit, Vec2, pos2, vec2,
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -242,6 +242,9 @@ pub struct PneumaApp {
     props_open: bool,
     recents: Vec<PathBuf>,
     recent_filter: String,
+    /// Miniaturas da tela de início, por arquivo (refeitas quando o arquivo muda).
+    thumbs: HashMap<PathBuf, Thumb>,
+    start_logo: Option<egui::TextureHandle>,
     log_open: bool,
     log_level: log::Level,
     log_search: String,
@@ -263,6 +266,50 @@ pub struct PneumaApp {
     startup_file: Option<PathBuf>,
     /// Tela de carregamento enquanto aparece (some e a janela abre maximizada).
     splash: Option<SplashState>,
+}
+
+/// Miniatura de um projeto recente e a data do arquivo quando ela foi feita.
+struct Thumb {
+    modified: Option<std::time::SystemTime>,
+    mini: Option<render::Mini>,
+}
+
+/// Lê o arquivo (.pnm, .pneuma ou .dxf) só para a miniatura.
+fn thumb_of(path: &Path) -> Option<render::Mini> {
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dxf")) {
+        let d = dxf::read(path).ok()?;
+        let imported = dxf::convert(&d, d.guess_units(), [0.0, 0.0], "", 0).ok()?;
+        render::mini(&imported.elements)
+    } else {
+        render::mini(&model::load_project(path).ok()?.elements)
+    }
+}
+
+/// "hoje, 14:20", "ontem", "12 dez" ou "12 dez 2025", como nos cards do EletroSim.
+fn when_text(t: std::time::SystemTime) -> String {
+    let t: chrono::DateTime<chrono::Local> = t.into();
+    let today = chrono::Local::now().date_naive();
+    let day = t.date_naive();
+    const MONTHS: [&str; 12] = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+    use chrono::Datelike;
+    if day == today {
+        format!("hoje, {}", t.format("%H:%M"))
+    } else if today.pred_opt() == Some(day) {
+        "ontem".into()
+    } else if day.year() == today.year() {
+        format!("{} {}", day.day(), MONTHS[day.month0() as usize])
+    } else {
+        format!("{} {} {}", day.day(), MONTHS[day.month0() as usize], day.year())
+    }
+}
+
+/// Últimas duas pastas do caminho, como "Documentos\\Fábrica".
+fn short_folder(path: &Path) -> String {
+    let parts: Vec<String> = path.parent().map(|f| f.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect()).unwrap_or_default();
+    let parts: Vec<&String> = parts.iter().filter(|p| !p.is_empty() && p.as_str() != "/" && p.as_str() != "\\").collect();
+    let n = parts.len();
+    let sep = if cfg!(windows) { "\\" } else { "/" };
+    parts[n.saturating_sub(2)..].iter().map(|s| s.as_str()).collect::<Vec<_>>().join(sep)
 }
 
 struct SplashState {
@@ -315,6 +362,8 @@ impl PneumaApp {
             props_open: true,
             recents,
             recent_filter: String::new(),
+            thumbs: HashMap::new(),
+            start_logo: None,
             log_open: false,
             log_level: log::Level::Info,
             log_search: String::new(),
@@ -1832,10 +1881,13 @@ impl PneumaApp {
                     self.request(&ctx, Pending::Open);
                     ui.close();
                 }
-                if ui.button("Planta de exemplo").clicked() {
-                    self.request(&ctx, Pending::Example);
-                    ui.close();
-                }
+                ui.menu_button("Ver exemplos", |ui| {
+                    ui.set_min_width(240.0);
+                    if ui.button("Fábrica com rede em anel").on_hover_text("Planta de 60 × 36 m com central de ar e 5 pontos de consumo").clicked() {
+                        self.request(&ctx, Pending::Example);
+                        ui.close();
+                    }
+                });
                 if ui.button("Importar DXF…").on_hover_text("Traz a planta de um DXF para o projeto aberto (ou para um novo)").clicked() {
                     ui.close();
                     if let Some(p) = rfd::FileDialog::new().set_title("Importar DXF").add_filter("Desenho DXF", &["dxf"]).pick_file() {
@@ -2492,89 +2544,135 @@ impl PneumaApp {
         });
     }
 
+    /// Tela de início em galeria de cards, igual à do EletroSim: "Novo projeto" e um card por projeto recente,
+    /// com a miniatura da rede de ar. Os exemplos ficam em Menu › Ver exemplos.
     fn start_page(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        let width = ui.available_width().min(980.0);
-        ui.vertical_centered(|ui| {
-            ui.add_space((ui.available_height() * 0.08).min(80.0));
-            ui.set_max_width(width);
-            ui.label(RichText::new("PneumaCAD").size(34.0).strong().color(theme::TEXT));
-            ui.label(RichText::new("Projeto de redes de ar comprimido").size(15.0).color(theme::ACCENT));
-            ui.add_space(26.0);
-            ui.horizontal(|ui| {
-                ui.add_space(((ui.available_width() - 3.0 * 220.0 - 24.0) / 2.0).max(0.0));
-                if card(ui, Icon::New, "Novo projeto", "Planta em branco, em metros").clicked() {
-                    self.request(&ctx, Pending::New);
-                }
-                if card(ui, Icon::Open, "Abrir…", "Projetos .pnm e desenhos .dxf").clicked() {
+        // Folga para a barra de rolagem não cobrir a última coluna.
+        ui.set_max_width(ui.available_width() - 12.0);
+        // Cabeçalho: logo, título, busca e "Abrir arquivo…".
+        let logo = self.start_logo.get_or_insert_with(|| splash::logo_texture(&ctx)).clone();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 14.0;
+            ui.add(egui::Image::new(&logo).fit_to_exact_size(vec2(40.0, 40.0)));
+            ui.label(RichText::new("Seus projetos").size(24.0).strong().color(theme::TEXT));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let open = ui.add(
+                    egui::Button::new(RichText::new("Abrir arquivo…").size(13.0))
+                        .fill(theme::CARD)
+                        .stroke(Stroke::new(1.0, theme::RIBBON_LINE))
+                        .corner_radius(8.0)
+                        .min_size(vec2(0.0, 36.0)),
+                );
+                if open.on_hover_text("Projetos .pnm e desenhos .dxf (Ctrl+O)").clicked() {
                     self.request(&ctx, Pending::Open);
                 }
-                if card(ui, Icon::Example, "Planta de exemplo", "Fábrica com rede em anel").clicked() {
-                    self.request(&ctx, Pending::Example);
-                }
-            });
-            ui.add_space(26.0);
-        });
-        ui.horizontal_top(|ui| {
-            let side = ((ui.available_width() - width) / 2.0).max(0.0);
-            ui.add_space(side);
-            ui.vertical(|ui| {
-                ui.set_width(width * 0.62);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Recentes").size(15.0).strong());
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.add(TextEdit::singleline(&mut self.recent_filter).hint_text("Procurar…").desired_width(180.0));
+                egui::Frame::new()
+                    .fill(theme::FIELD)
+                    .stroke(Stroke::new(1.0, theme::RIBBON_LINE))
+                    .corner_radius(8.0)
+                    .inner_margin(Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.set_width(278.0);
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            let (r, _) = ui.allocate_exact_size(vec2(15.0, 15.0), Sense::hover());
+                            let c = r.center() - vec2(1.5, 1.5);
+                            ui.painter().circle_stroke(c, 5.0, Stroke::new(1.6, theme::TEXT_MUTED));
+                            ui.painter().line_segment([c + vec2(3.6, 3.6), c + vec2(7.0, 7.0)], Stroke::new(1.6, theme::TEXT_MUTED));
+                            ui.add(
+                                TextEdit::singleline(&mut self.recent_filter)
+                                    .hint_text("Procurar projeto")
+                                    .frame(egui::Frame::NONE)
+                                    .desired_width(f32::INFINITY),
+                            );
+                        });
                     });
-                });
-                ui.add_space(4.0);
-                let filter = self.recent_filter.to_lowercase();
-                let items: Vec<PathBuf> =
-                    self.recents.iter().filter(|p| filter.is_empty() || p.to_string_lossy().to_lowercase().contains(&filter)).cloned().collect();
-                if items.is_empty() {
-                    ui.label(
-                        RichText::new("Nenhum projeto recente. Os arquivos que você abrir ou salvar aparecem aqui.").color(theme::TEXT_MUTED),
-                    );
+            });
+        });
+        ui.add_space(20.0);
+
+        let filter = self.recent_filter.to_lowercase();
+        let items: Vec<PathBuf> = self
+            .recents
+            .iter()
+            .filter(|p| filter.is_empty() || p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().contains(&filter)))
+            .cloned()
+            .collect();
+
+        // Miniaturas: lidas uma vez e refeitas quando o arquivo muda; no máximo duas por quadro.
+        let mut loaded = 0;
+        for p in &items {
+            let modified = std::fs::metadata(p).and_then(|m| m.modified()).ok();
+            let stale = self.thumbs.get(p).is_none_or(|t| t.modified != modified);
+            if stale && modified.is_some() {
+                if loaded == 2 {
+                    ctx.request_repaint();
+                    break;
                 }
-                for p in items {
-                    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                    let folder = p.parent().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-                    let exists = p.exists();
-                    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
-                    if resp.hovered() {
-                        ui.painter().rect_filled(rect, 6.0, theme::CARD_HOVER);
+                self.thumbs.insert(p.clone(), Thumb { modified, mini: thumb_of(p) });
+                loaded += 1;
+            }
+        }
+
+        // Grade de 4 colunas (menos em janelas estreitas), cards de 196 px.
+        const GAP: f32 = 18.0;
+        const CARD_H: f32 = 196.0;
+        let avail = ui.available_width();
+        let cols = (((avail + GAP) / (210.0 + GAP)).floor() as usize).clamp(1, 4);
+        let card_w = (avail - GAP * (cols as f32 - 1.0)) / cols as f32;
+        let total = items.len() + 1;
+        let mut open: Option<PathBuf> = None;
+        let mut forget: Option<PathBuf> = None;
+        for row in 0..total.div_ceil(cols) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = GAP;
+                for i in row * cols..((row + 1) * cols).min(total) {
+                    let (rect, resp) = ui.allocate_exact_size(vec2(card_w, CARD_H), Sense::click());
+                    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if i == 0 {
+                        new_card(ui.painter(), rect, resp.hovered());
+                        if resp.on_hover_text("Planta em branco, em metros (Ctrl+N)").clicked() {
+                            self.request(&ctx, Pending::New);
+                        }
+                        continue;
                     }
-                    ui.painter().text(rect.min + vec2(12.0, 13.0), Align2::LEFT_CENTER, &name, FontId::proportional(13.5), theme::TEXT);
-                    ui.painter().text(
-                        rect.min + vec2(12.0, 30.0),
-                        Align2::LEFT_CENTER,
-                        if exists { folder } else { format!("{folder} (não encontrado)") },
-                        FontId::proportional(11.0),
-                        theme::TEXT_MUTED,
-                    );
+                    let path = &items[i - 1];
+                    let exists = path.exists();
+                    let thumb = self.thumbs.get(path);
+                    project_card(ui.painter(), rect, resp.hovered() && exists, path, thumb.and_then(|t| t.mini.as_ref()), thumb.and_then(|t| t.modified), exists);
+                    let resp = resp.on_hover_text(path.to_string_lossy());
+                    resp.context_menu(|ui| {
+                        if ui.add_enabled(exists, egui::Button::new("Abrir")).clicked() {
+                            open = Some(path.clone());
+                            ui.close();
+                        }
+                        if ui.button("Tirar da lista").clicked() {
+                            forget = Some(path.clone());
+                            ui.close();
+                        }
+                    });
                     if resp.clicked() && exists {
-                        self.request(&ctx, Pending::OpenPath(p.clone()));
+                        open = Some(path.clone());
                     }
                 }
             });
-            ui.add_space(24.0);
-            ui.vertical(|ui| {
-                ui.label(RichText::new("Guias").size(15.0).strong());
-                ui.add_space(4.0);
-                for (title, text) in [
-                    ("Desenhar a rede", "Tronco (L) e Ramal (R) em cliques contínuos; digite a distância e Enter para seguir."),
-                    ("Comandos", "Ctrl+L leva à caixa de comando: TRONCO 0 0 10 0, CIRCULO 10 10 3, MOVER 2 3, PASSO 0,5."),
-                    ("Componentes ISO 1219", "Rede de ar › Válvula, Consumo, Filtro… Espaço gira antes de inserir."),
-                    ("Registro de eventos", "Ajuda › Registro de eventos mostra o que aconteceu e os erros, com a pasta dos arquivos."),
-                ] {
-                    egui::Frame::new().fill(theme::CARD).corner_radius(6.0).inner_margin(Margin::same(10)).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(RichText::new(title).strong());
-                        ui.label(RichText::new(text).color(theme::TEXT_MUTED).size(12.0));
-                    });
-                    ui.add_space(6.0);
-                }
-            });
-        });
+            ui.add_space(GAP);
+        }
+        if let Some(p) = open {
+            self.request(&ctx, Pending::OpenPath(p));
+        }
+        if let Some(p) = forget {
+            self.recents.retain(|r| *r != p);
+            self.thumbs.remove(&p);
+        }
+        if items.is_empty() {
+            let text = if self.recents.is_empty() {
+                "Os projetos que você abrir ou salvar aparecem aqui. Para ver um exemplo pronto, use Menu › Ver exemplos."
+            } else {
+                "Nenhum projeto com esse nome."
+            };
+            ui.label(RichText::new(text).color(theme::TEXT_MUTED));
+        }
     }
 
     // ------------------------------------------------------------------ desenho
@@ -3664,7 +3762,7 @@ impl eframe::App for PneumaApp {
             egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BACKGROUND)).show(ui, |ui| self.canvas(ui));
         } else {
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(theme::START_CENTER).inner_margin(Margin::same(16)))
+                .frame(egui::Frame::new().fill(theme::CHROME).inner_margin(Margin::symmetric(56, 32)))
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.start_page(ui));
                 });
@@ -3734,16 +3832,91 @@ fn tab(ui: &mut egui::Ui, title: &str, active: bool) -> egui::Response {
     resp
 }
 
-fn card(ui: &mut egui::Ui, icon: Icon, title: &str, sub: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(220.0, 96.0), Sense::click());
-    let p = ui.painter();
-    p.rect_filled(rect, 8.0, if resp.hovered() { theme::CARD_HOVER } else { theme::CARD });
-    p.rect_stroke(rect, 8.0, Stroke::new(1.0, if resp.hovered() { theme::ACCENT } else { theme::RIBBON_LINE }), egui::StrokeKind::Inside);
-    p.circle_filled(rect.min + vec2(32.0, 30.0), 17.0, theme::ACCENT.gamma_multiply(0.16));
-    paint_icon(p, rect.min + vec2(32.0, 30.0), icon, theme::ACCENT);
-    p.text(rect.min + vec2(16.0, 62.0), Align2::LEFT_CENTER, title, FontId::proportional(15.0), theme::TEXT);
-    p.text(rect.min + vec2(16.0, 81.0), Align2::LEFT_CENTER, sub, FontId::proportional(11.5), theme::TEXT_MUTED);
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+/// Contorno de um retângulo de cantos arredondados, como polilinha fechada.
+fn rounded_outline(rect: Rect, r: f32) -> Vec<Pos2> {
+    let mut pts = vec![];
+    for (c, a0) in [
+        (rect.right_top() + vec2(-r, r), -90.0f32),
+        (rect.right_bottom() + vec2(-r, -r), 0.0),
+        (rect.left_bottom() + vec2(r, -r), 90.0),
+        (rect.left_top() + vec2(r, r), 180.0),
+    ] {
+        for i in 0..=6 {
+            let a = (a0 + 15.0 * i as f32).to_radians();
+            pts.push(c + vec2(a.cos(), a.sin()) * r);
+        }
+    }
+    pts.push(pts[0]);
+    pts
+}
+
+/// Primeiro card da galeria: borda tracejada azul com "+" e "Novo projeto".
+fn new_card(p: &egui::Painter, rect: Rect, hovered: bool) {
+    if hovered {
+        p.rect_filled(rect, 12.0, theme::ACCENT.gamma_multiply(0.08));
+    }
+    let ink = if hovered { theme::ACTIVE_EDGE } else { theme::ACCENT };
+    p.extend(Shape::dashed_line(&rounded_outline(rect.shrink(1.0), 11.0), Stroke::new(2.0, ink), 7.0, 5.0));
+    let c = rect.center() - vec2(0.0, 14.0);
+    p.line_segment([c - vec2(0.0, 13.0), c + vec2(0.0, 13.0)], Stroke::new(2.2, ink));
+    p.line_segment([c - vec2(13.0, 0.0), c + vec2(13.0, 0.0)], Stroke::new(2.2, ink));
+    p.text(rect.center() + vec2(0.0, 22.0), Align2::CENTER_CENTER, "Novo projeto", FontId::proportional(15.0), ink);
+}
+
+/// Card de um projeto recente: miniatura sobre grade de pontos, nome, data e pasta.
+fn project_card(
+    p: &egui::Painter,
+    rect: Rect,
+    hovered: bool,
+    path: &Path,
+    mini: Option<&render::Mini>,
+    modified: Option<std::time::SystemTime>,
+    exists: bool,
+) {
+    p.rect_filled(rect, 12.0, theme::RIBBON);
+    let top = Rect::from_min_max(rect.min, pos2(rect.max.x, rect.min.y + 132.0));
+    p.rect_filled(top, CornerRadius { nw: 12, ne: 12, sw: 0, se: 0 }, theme::BACKGROUND);
+    // Grade de pontos de 12 px, como no fundo da área de desenho.
+    let clip = p.with_clip_rect(top.shrink(1.0));
+    let mut dots = vec![];
+    let mut y = top.min.y + 6.0;
+    while y < top.max.y {
+        let mut x = top.min.x + 6.0;
+        while x < top.max.x {
+            dots.push(Shape::circle_filled(pos2(x, y), 0.9, theme::GRID_MAJOR));
+            x += 12.0;
+        }
+        y += 12.0;
+    }
+    clip.extend(dots);
+    match (exists, mini) {
+        (true, Some(m)) => {
+            let mut out = vec![];
+            render::draw_mini(&mut out, m, top.shrink2(vec2(8.0, 6.0)), theme::BACKGROUND);
+            clip.extend(out);
+        }
+        (true, None) => {
+            clip.text(top.center(), Align2::CENTER_CENTER, "Sem desenho", FontId::proportional(12.0), theme::OVERLAY_TEXT);
+        }
+        (false, _) => {
+            clip.text(top.center(), Align2::CENTER_CENTER, "Arquivo não encontrado", FontId::proportional(12.0), theme::ERROR.gamma_multiply(0.85));
+        }
+    }
+    p.line_segment([pos2(rect.min.x, top.max.y), pos2(rect.max.x, top.max.y)], Stroke::new(1.0, theme::RIBBON_LINE));
+    p.rect_stroke(rect, 12.0, Stroke::new(1.0, if hovered { theme::ACCENT } else { theme::RIBBON_LINE }), egui::StrokeKind::Inside);
+    let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let mut info = modified.map(when_text).unwrap_or_default();
+    let folder = short_folder(path);
+    if !folder.is_empty() {
+        info = if info.is_empty() { folder } else { format!("{info} · {folder}") };
+    }
+    if ext == "dxf" {
+        info = format!("DXF · {info}");
+    }
+    let text_clip = p.with_clip_rect(rect.shrink2(vec2(14.0, 0.0)));
+    text_clip.text(pos2(rect.min.x + 14.0, top.max.y + 21.0), Align2::LEFT_CENTER, name, FontId::proportional(14.0), theme::TEXT);
+    text_clip.text(pos2(rect.min.x + 14.0, top.max.y + 42.0), Align2::LEFT_CENTER, info, FontId::proportional(12.0), theme::TEXT_MUTED);
 }
 
 fn num_field(ui: &mut egui::Ui, e: &mut Element, label: &str, key: &str, suffix: &str, range: std::ops::RangeInclusive<f64>) -> bool {
@@ -3803,9 +3976,7 @@ enum Icon {
     Redo,
     Lock,
     Unlock,
-    New,
     Open,
-    Example,
 }
 
 struct IconButton(Icon, bool);
@@ -3874,20 +4045,9 @@ fn paint_icon(p: &egui::Painter, c: Pos2, icon: Icon, color: Color32) {
             }
             p.add(Shape::line(pts.iter().map(|v| c + *v).collect(), s1));
         }
-        Icon::New => {
-            line(vec2(-8.0, 0.0), vec2(8.0, 0.0));
-            line(vec2(0.0, -8.0), vec2(0.0, 8.0));
-        }
         Icon::Open => {
             poly(&[vec2(-9.0, 7.0), vec2(-9.0, -6.0), vec2(-3.0, -6.0), vec2(-1.0, -4.0), vec2(8.0, -4.0), vec2(8.0, 7.0)], true);
             line(vec2(-9.0, -1.0), vec2(8.0, -1.0));
-        }
-        Icon::Example => {
-            // fábrica: telhado em serra e chaminé
-            poly(&[vec2(-9.0, 8.0), vec2(-9.0, -1.0), vec2(-4.0, -5.0), vec2(-4.0, -1.0), vec2(1.0, -5.0), vec2(1.0, -1.0), vec2(5.0, -1.0), vec2(5.0, -9.0), vec2(8.0, -9.0), vec2(8.0, 8.0)], true);
-            for x in [-6.0, -1.5, 3.0] {
-                p.rect_filled(Rect::from_center_size(c + vec2(x, 3.5), vec2(2.5, 2.5)), 0.0, color);
-            }
         }
     }
 }

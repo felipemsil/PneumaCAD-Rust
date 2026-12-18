@@ -855,3 +855,76 @@ pub fn screen_distance(painter: &Painter, view: &View, rect: Rect, e: &Element, 
     }
     (geom::distance_to(e, view.to_world(rect, s)) * view.scale) as f32
 }
+
+// ------------------------------------------------------------------ miniaturas
+
+/// Desenho simplificado de um projeto para os cards da tela de início.
+#[derive(Clone, Debug, Default)]
+pub struct Mini {
+    /// (x0, y0, x1, y1) em metros.
+    pub bounds: [f64; 4],
+    /// Contornos já na ordem das camadas: pontos, cor e espessura.
+    pub paths: Vec<(Vec<Point>, Color32, f32)>,
+    /// Símbolos ISO: tipo, posição, rotação e espelhado.
+    pub symbols: Vec<(String, Point, f64, bool)>,
+}
+
+/// Monta a miniatura com as camadas na mesma ordem da área de desenho (sem textos e cotas).
+pub fn mini(elements: &[Element]) -> Option<Mini> {
+    let mut m = Mini { bounds: [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], ..Default::default() };
+    let grow = |b: &mut [f64; 4], e: [f64; 4]| {
+        if e.iter().all(|v| v.is_finite()) {
+            *b = [b[0].min(e[0]), b[1].min(e[1]), b[2].max(e[2]), b[3].max(e[3])];
+        }
+    };
+    for layer in LAYER_ORDER {
+        for e in elements.iter().filter(|e| e.layer == layer) {
+            if matches!(e.kind.as_str(), "text" | "dimension") || layer == "annotations" || layer == "dimensions" {
+                continue;
+            }
+            if e.is_symbol() {
+                if symbols::has_symbol(&e.kind) {
+                    let p = e.points[0];
+                    grow(&mut m.bounds, [p[0], p[1], p[0], p[1]]);
+                    m.symbols.push((e.kind.clone(), p, e.rotation(), e.bool_prop("mirrored")));
+                }
+                continue;
+            }
+            let (color, width) = match e.kind.as_str() {
+                "pipe" => (theme::layer_color("main"), 1.8),
+                "branch" => (theme::layer_color("branch"), 1.3),
+                "wall" => (theme::WALL_SOLID, 1.6),
+                _ => (theme::layer_color(layer).gamma_multiply(0.75), 1.0),
+            };
+            grow(&mut m.bounds, geom::bounds(e));
+            for (mut pts, closed) in geom::outlines(e, Some(1.0)) {
+                if pts.len() < 2 {
+                    continue;
+                }
+                if closed {
+                    pts.push(pts[0]);
+                }
+                m.paths.push((pts, color, width));
+            }
+        }
+    }
+    (m.bounds[0].is_finite() && (!m.paths.is_empty() || !m.symbols.is_empty())).then_some(m)
+}
+
+/// Desenha a miniatura centrada em `rect`, mantendo a proporção.
+pub fn draw_mini(out: &mut Vec<Shape>, m: &Mini, rect: Rect, background: Color32) {
+    let b = m.bounds;
+    let (w, h) = ((b[2] - b[0]).max(1e-6), (b[3] - b[1]).max(1e-6));
+    let inner = rect.shrink(12.0);
+    let s = (inner.width() as f64 / w).min(inner.height() as f64 / h);
+    let ox = inner.center().x as f64 - (b[0] + b[2]) / 2.0 * s;
+    let oy = inner.center().y as f64 - (b[1] + b[3]) / 2.0 * s;
+    let to = |p: Point| pos2((p[0] * s + ox) as f32, (p[1] * s + oy) as f32);
+    for (pts, color, width) in &m.paths {
+        let p: Vec<Pos2> = pts.iter().map(|&q| to(q)).collect();
+        stroke_path(out, &p, *color, *width, None);
+    }
+    for (kind, p, rot, mirrored) in &m.symbols {
+        symbol_scaled(out, kind, to(*p), theme::ACCENT, *rot, *mirrored, 1.1, background, 0.36);
+    }
+}
