@@ -1,0 +1,2 @@
+# Arquivos de teste comparados byte a byte: sem conversão de fim de linha no Windows.
+tests/data/** -text
