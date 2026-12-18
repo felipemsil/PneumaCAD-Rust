@@ -62,10 +62,11 @@ jobs:
           command -v makensis || choco install nsis -y --no-progress
           export PATH="$PATH:/c/Program Files (x86)/NSIS"
           v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          root=$(pwd -W)
+          # O NSIS só acha os arquivos de "File" com caminhos do Windows (barras invertidas).
+          root=$(cygpath -w "$(pwd)")
           mkdir -p target/instalador
-          makensis -V2 -DVERSION="$v" -DEXE="$EXE_PATH" -DICONS="$root/assets" \
-            -DOUTFILE="$root/target/instalador/PneumaCAD-setup-x64.exe" installer/pneumacad.nsi
+          makensis -V2 -DVERSION="$v" -DEXE="$(cygpath -w "$EXE_PATH")" -DICONS="$root\\assets" \
+            -DOUTFILE="$root\\target\\instalador\\PneumaCAD-setup-x64.exe" installer/pneumacad.nsi
       - name: Criar a versão
         if: steps.versao.outputs.seguir == 'sim'
         shell: bash
