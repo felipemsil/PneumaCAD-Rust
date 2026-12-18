@@ -32,7 +32,10 @@ fn without_ids(mut v: Value) -> Value {
 #[test]
 fn exemplo_igual_ao_python() {
     let ours: Value = serde_json::from_str(&model::example_project().to_json().unwrap()).unwrap();
-    let python: Value = serde_json::from_str(&std::fs::read_to_string(data("tests/data/exemplo-python.pnm")).unwrap()).unwrap();
+    let mut python: Value = serde_json::from_str(&std::fs::read_to_string(data("tests/data/exemplo-python.pnm")).unwrap()).unwrap();
+    // A única diferença de propósito: a versão em Rust começa com passo de grade de 0,01 m (a em Python usa 0,1 m).
+    assert_eq!(python["settings"]["grid_m"], Value::from(0.1));
+    python["settings"]["grid_m"] = Value::from(0.01);
     assert_eq!(without_ids(ours), without_ids(python));
 }
 

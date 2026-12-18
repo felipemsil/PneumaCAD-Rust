@@ -236,6 +236,8 @@ pub struct PneumaApp {
     grid_visible: bool,
     ortho: bool,
     snap: bool,
+    /// Prende os cliques aos pontos da grade. Desligado: o ponto fica onde o mouse está.
+    grid_snap: bool,
     props_open: bool,
     recents: Vec<PathBuf>,
     recent_filter: String,
@@ -309,6 +311,7 @@ impl PneumaApp {
             grid_visible: true,
             ortho: true,
             snap: true,
+            grid_snap: false,
             props_open: true,
             recents,
             recent_filter: String::new(),
@@ -1753,6 +1756,10 @@ impl PneumaApp {
         if pressed(Modifiers::NONE, Key::F8) {
             self.ortho = !self.ortho;
         }
+        if pressed(Modifiers::SHIFT, Key::F9) {
+            self.grid_snap = !self.grid_snap;
+            self.message = if self.grid_snap { "Pontos presos à grade." } else { "Pontos livres (fora da grade)." }.into();
+        }
         if pressed(Modifiers::NONE, Key::F9) {
             self.snap = !self.snap;
         }
@@ -2022,21 +2029,17 @@ impl PneumaApp {
             let active = self.group == g && self.drawer_open;
             let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
             let p = ui.painter();
-            if active {
-                p.rect_filled(rect.shrink2(vec2(6.0, 2.0)), 6.0, theme::RAIL_ACTIVE);
-                p.rect_filled(Rect::from_min_size(rect.min + vec2(0.0, 12.0), vec2(3.0, 30.0)), 1.5, theme::ACCENT);
+            // Sem fundo nem borda: só o ícone e o nome, azuis no grupo aberto.
+            let color = if active {
+                theme::ACCENT
             } else if resp.hovered() {
-                p.rect_filled(rect.shrink2(vec2(6.0, 2.0)), 6.0, theme::HOVER);
-            }
-            let color = if active { theme::ACCENT } else { theme::TEXT_MUTED };
+                theme::TEXT
+            } else {
+                theme::TEXT_MUTED
+            };
             paint_icon(p, rect.center() - vec2(0.0, 8.0), icon, color);
-            p.text(
-                rect.center() + vec2(0.0, 14.0),
-                Align2::CENTER_CENTER,
-                g.name(),
-                FontId::proportional(10.0),
-                if active { theme::TEXT } else { theme::TEXT_MUTED },
-            );
+            p.text(rect.center() + vec2(0.0, 14.0), Align2::CENTER_CENTER, g.name(), FontId::proportional(10.0), color);
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
             if resp.on_hover_text(g.name()).clicked() {
                 if self.group == g {
                     self.drawer_open = !self.drawer_open;
@@ -2308,7 +2311,29 @@ impl PneumaApp {
                 Self::section(ui, "Desenho");
                 ui.checkbox(&mut self.grid_visible, "Grade (F7)");
                 ui.checkbox(&mut self.ortho, "Ortogonal (F8)");
-                ui.checkbox(&mut self.snap, "Encaixe (F9)");
+                ui.checkbox(&mut self.snap, "Encaixe nos objetos (F9)");
+                ui.checkbox(&mut self.grid_snap, "Prender à grade (Shift+F9)");
+                let step = self.doc.as_ref().map(|d| d.project.grid_m());
+                if let Some(mut step) = step {
+                    let changed = ui
+                        .horizontal(|ui| {
+                            ui.label("Passo da grade");
+                            ui.add(
+                                egui::DragValue::new(&mut step)
+                                    .range(0.01..=100.0)
+                                    .speed(0.01)
+                                    .max_decimals(2)
+                                    .suffix(" m")
+                                    .custom_formatter(|v, _| fmt::short(v).replace('.', ","))
+                                    .custom_parser(|t| fmt::parse(t)),
+                            )
+                            .changed()
+                        })
+                        .inner;
+                    if changed {
+                        self.set_grid((step * 100.0).round() / 100.0);
+                    }
+                }
                 Self::section(ui, "Zoom");
                 let factor = match action_tiles(
                     ui,
@@ -2437,7 +2462,12 @@ impl PneumaApp {
                 ui.label(
                     RichText::new(format!("Passo {} m", fmt::num(d.project.grid_m(), 2))).size(11.5).color(theme::TEXT_MUTED),
                 );
-                for (label, flag) in [("Encaixe", &mut self.snap), ("Orto", &mut self.ortho), ("Grade", &mut self.grid_visible)] {
+                for (label, flag) in [
+                    ("Encaixe", &mut self.snap),
+                    ("Na grade", &mut self.grid_snap),
+                    ("Orto", &mut self.ortho),
+                    ("Grade", &mut self.grid_visible),
+                ] {
                     let text = RichText::new(label).size(11.5).color(if *flag { theme::ACCENT } else { theme::DISABLED });
                     if ui.add(egui::Button::new(text).frame(false)).clicked() {
                         *flag = !*flag;
@@ -2593,7 +2623,7 @@ impl PneumaApp {
         }
         let _ = rect;
         let mut p = raw;
-        if self.snap {
+        if self.grid_snap {
             let g = d.project.grid_m();
             p = [(p[0] / g).round() * g, (p[1] / g).round() * g];
             p = [round_clean(p[0]), round_clean(p[1])];
@@ -3505,7 +3535,8 @@ impl PneumaApp {
                         ("Ctrl+A", "Seleciona tudo o que está visível"),
                         ("Ctrl+L", "Caixa de comando"),
                         ("Ctrl+1", "Mostra ou esconde as propriedades"),
-                        ("F7 · F8 · F9", "Grade · ortogonal · encaixe"),
+                        ("F7 · F8 · F9", "Grade · ortogonal · encaixe nos objetos"),
+                        ("Shift+F9", "Prender os pontos à grade (desligado: ponto livre)"),
                         ("Ctrl+N · O · S", "Novo · abrir · salvar (Shift: salvar como)"),
                         ("Roda · botão do meio", "Zoom no cursor · arrastar a vista"),
                         ("Encaixes", "Extremidade, meio, centro, quadrante, inserção, interseção e perpendicular"),
@@ -4344,17 +4375,8 @@ fn tile(ui: &mut egui::Ui, size: Vec2, label: &str, art: Art, active: bool, enab
     }
     let p = ui.painter();
     let hovered = enabled && resp.hovered();
-    let fill = if active {
-        theme::ACTIVE
-    } else if hovered {
-        theme::HOVER
-    } else {
-        theme::TILE
-    };
-    p.rect_filled(rect, 6.0, fill);
-    if active {
-        p.rect_stroke(rect, 6.0, Stroke::new(1.3, theme::ACTIVE_EDGE), egui::StrokeKind::Inside);
-    }
+    // Sem fundo nem borda: o botão é só o ícone e o nome; a ferramenta ativa fica azul.
+    let fill = theme::DRAWER;
     let ink = if !enabled {
         theme::DISABLED
     } else if active {
@@ -4373,7 +4395,15 @@ fn tile(ui: &mut egui::Ui, size: Vec2, label: &str, art: Art, active: bool, enab
         font = FontId::proportional(9.5);
         galley = p.layout_no_wrap(label.to_string(), font, theme::TEXT);
     }
-    let text_color = if !enabled { theme::DISABLED } else if active { theme::TEXT } else { theme::TEXT_MUTED };
+    let text_color = if !enabled {
+        theme::DISABLED
+    } else if active {
+        theme::ACCENT
+    } else if hovered {
+        theme::TEXT
+    } else {
+        theme::TEXT_MUTED
+    };
     let pos = pos2_center_bottom(rect, galley.size(), label_h);
     p.galley(pos, galley, text_color);
     if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }

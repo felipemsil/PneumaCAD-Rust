@@ -108,7 +108,7 @@ pub fn default_layer(kind: &str) -> &'static str {
 
 pub fn default_settings() -> Map<String, Value> {
     let mut m = Map::new();
-    m.insert("grid_m".into(), Value::from(0.1));
+    m.insert("grid_m".into(), Value::from(0.01));
     m.insert("pressure_kgf_cm2".into(), Value::from(9.0));
     m.insert("drop_kgf_cm2".into(), Value::from(0.3));
     m.insert("expansion_percent".into(), Value::from(60.0));
@@ -299,7 +299,7 @@ impl Project {
     }
 
     pub fn grid_m(&self) -> f64 {
-        self.settings.get("grid_m").and_then(Value::as_f64).unwrap_or(0.1)
+        self.settings.get("grid_m").and_then(Value::as_f64).unwrap_or(0.01)
     }
 
     pub fn locked_layers(&self) -> Vec<String> {
@@ -525,7 +525,7 @@ fn validate_settings(raw: Map<String, Value>) -> Result<Map<String, Value>, Stri
             return err(format!("Configuração {key} inválida."));
         }
     }
-    let grid = merged["grid_m"].as_f64().unwrap_or(0.1);
+    let grid = merged["grid_m"].as_f64().unwrap_or(0.01);
     if !(0.01..=100.0).contains(&grid) {
         return err("Passo da grade deve estar entre 0,01 e 100 m.");
     }
