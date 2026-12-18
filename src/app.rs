@@ -56,6 +56,7 @@ enum Page {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Group {
     Draw,
+    Modify,
     Network,
     Annotate,
     Tools,
@@ -63,10 +64,11 @@ enum Group {
 }
 
 impl Group {
-    const ALL: [Group; 5] = [Group::Draw, Group::Network, Group::Annotate, Group::Tools, Group::View];
+    const ALL: [Group; 6] = [Group::Draw, Group::Modify, Group::Network, Group::Annotate, Group::Tools, Group::View];
     fn name(self) -> &'static str {
         match self {
             Group::Draw => "Desenho",
+            Group::Modify => "Modificar",
             Group::Network => "Rede de ar",
             Group::Annotate => "Anotar",
             Group::Tools => "Ferramentas",
@@ -225,7 +227,6 @@ pub struct PneumaApp {
     page: Page,
     doc: Option<Doc>,
     group: Group,
-    drawer_open: bool,
     tool: Tool,
     command: String,
     cmd_history: Vec<String>,
@@ -300,7 +301,6 @@ impl PneumaApp {
             page: Page::Start,
             doc: None,
             group: Group::Draw,
-            drawer_open: true,
             tool: Tool::Select,
             command: String::new(),
             cmd_history: vec![],
@@ -2022,196 +2022,151 @@ impl PneumaApp {
         }
     }
 
-    fn rail(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(6.0);
-        let icons = [Icon::Draw, Icon::Network, Icon::Annotate, Icon::Tools, Icon::View];
-        for (g, icon) in Group::ALL.into_iter().zip(icons) {
-            let active = self.group == g && self.drawer_open;
-            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
-            let p = ui.painter();
-            // Sem fundo nem borda: só o ícone e o nome, azuis no grupo aberto.
-            let color = if active {
-                theme::ACCENT
-            } else if resp.hovered() {
-                theme::TEXT
-            } else {
-                theme::TEXT_MUTED
-            };
-            paint_icon(p, rect.center() - vec2(0.0, 8.0), icon, color);
-            p.text(rect.center() + vec2(0.0, 14.0), Align2::CENTER_CENTER, g.name(), FontId::proportional(10.0), color);
-            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-            if resp.on_hover_text(g.name()).clicked() {
-                if self.group == g {
-                    self.drawer_open = !self.drawer_open;
+    /// Faixa de ferramentas no topo: categorias em texto à esquerda e, ao lado, só os ícones da categoria
+    /// aberta (o nome aparece ao passar o mouse). Valores da ferramenta ativa e os quadros de estilo,
+    /// matriz e camadas ficam à direita.
+    fn strip(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.add_space(6.0);
+            for g in Group::ALL {
+                let active = self.group == g;
+                let font = FontId::proportional(13.0);
+                let galley = ui.painter().layout_no_wrap(g.name().to_string(), font, theme::TEXT);
+                let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 20.0, 34.0), Sense::click());
+                let color = if active {
+                    theme::TEXT
+                } else if resp.hovered() {
+                    theme::TEXT
                 } else {
+                    theme::TEXT_MUTED
+                };
+                let pos = rect.center() - galley.size() / 2.0 - vec2(0.0, 1.0);
+                ui.painter().galley_with_override_text_color(pos, galley.clone(), color);
+                if active {
+                    let w = galley.size().x;
+                    ui.painter().rect_filled(
+                        Rect::from_center_size(egui::pos2(rect.center().x, rect.max.y - 2.0), vec2(w, 3.0)),
+                        1.5,
+                        theme::ACCENT,
+                    );
+                }
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.group = g;
-                    self.drawer_open = true;
                 }
             }
-        }
+            strip_separator(ui);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.add_space(6.0);
+                self.strip_menus(ui);
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    egui::ScrollArea::horizontal()
+                        .id_salt("faixa_icones")
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                        .show(ui, |ui| {
+                            ui.horizontal_centered(|ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                self.strip_tools(ui);
+                            });
+                        });
+                });
+            });
+        });
     }
 
-    /// Botão de ferramenta da gaveta: ícone (ou símbolo ISO) em cima, nome embaixo.
-    fn tool_tile(&mut self, ui: &mut egui::Ui, size: Vec2, label: &str, tool: Tool, key: &str) {
+    fn strip_tool(&mut self, ui: &mut egui::Ui, label: &str, tool: Tool, key: &str) {
         let art = match tool {
             Tool::Insert(kind) => Art::Symbol(kind),
             t => Art::Glyph(tool_glyph(t)),
         };
-        let r = tile(ui, size, label, art, self.tool == tool, true);
-        let r = if key.is_empty() { r.on_hover_text(label) } else { r.on_hover_text(format!("{label} ({key})")) };
-        if r.clicked() {
+        let tip = if key.is_empty() { label.to_string() } else { format!("{label} ({key})") };
+        if strip_button(ui, art, &tip, self.tool == tool).clicked() {
             self.set_tool(tool);
         }
     }
 
-    fn section(ui: &mut egui::Ui, title: &str) {
-        ui.add_space(8.0);
-        ui.label(RichText::new(title.to_uppercase()).size(10.5).color(theme::GROUP_TITLE).strong());
-        ui.add_space(2.0);
-    }
-
-    fn grid_of(&mut self, ui: &mut egui::Ui, items: &[(&str, Tool, &str)]) {
-        tile_rows(ui, items.len(), TILE_MIN_W, TILE_H, |ui, i, size| {
-            let (label, tool, key) = items[i];
-            self.tool_tile(ui, size, label, tool, key);
-        });
-    }
-
-    /// Componentes da rede: botões maiores, com o símbolo ISO desenhado.
-    fn symbol_grid(&mut self, ui: &mut egui::Ui, items: &[(&str, Tool, &str)]) {
-        tile_rows(ui, items.len(), SYMBOL_TILE_MIN_W, SYMBOL_TILE_H, |ui, i, size| {
-            let (label, tool, key) = items[i];
-            self.tool_tile(ui, size, label, tool, key);
-        });
-    }
-
-    /// Seção Modificar da gaveta: ferramentas no estilo CAD e os valores da ferramenta ativa.
-    fn modify_tools(&mut self, ui: &mut egui::Ui) {
-        self.grid_of(
-            ui,
-            &[
-                ("Selecionar", Tool::Select, "V"),
-                ("Mover", Tool::Move, "M"),
-                ("Copiar", Tool::Copy, "CO"),
-                ("Girar", Tool::Rotate, "RO"),
-                ("Espelhar", Tool::Mirror, "MI"),
-                ("Escala", Tool::Scale, "SC"),
-                ("Deslocar", Tool::Offset, "O"),
-                ("Aparar", Tool::Trim, "TR"),
-                ("Estender", Tool::Extend, "EX"),
-                ("Concordar", Tool::Fillet, "F"),
-                ("Chanfrar", Tool::Chamfer, "CHA"),
-                ("Quebrar", Tool::Break, "BR"),
-                ("Matriz polar", Tool::PolarArray, "MATRIZPOLAR"),
-            ],
-        );
-        match action_tiles(
-            ui,
-            &[
-                ("Girar 90°", Glyph::Rotate90, "Girar a seleção 90° (Espaço)"),
-                ("Explodir", Glyph::Explode, "Separa polilinhas, retângulos e ambientes em segmentos (X)"),
-                ("Apagar", Glyph::Erase, "Apagar a seleção (Delete)"),
-            ],
-        ) {
-            Some(0) => self.rotate_selection(90.0),
-            Some(1) => self.explode_selection(),
-            Some(2) => self.erase(),
-            _ => {}
-        }
-        let m = &mut self.modify;
-
-        match self.tool {
-            Tool::Offset => {
-                ui.horizontal(|ui| {
-                    ui.label("Distância");
-                    ui.add(meters(&mut m.offset, 0.001));
-                });
-            }
-            Tool::Fillet => {
-                ui.horizontal(|ui| {
-                    ui.label("Raio");
-                    ui.add(meters(&mut m.fillet, 0.0));
-                });
-            }
-            Tool::Chamfer => {
-                ui.horizontal(|ui| {
-                    ui.label("Distância");
-                    ui.add(meters(&mut m.chamfer, 0.0));
-                });
-            }
-            Tool::Mirror => {
-                ui.checkbox(&mut m.keep_original, "Manter os originais");
-            }
-            Tool::PolarArray => {
-                ui.horizontal(|ui| {
-                    ui.label("Itens");
-                    ui.add(egui::DragValue::new(&mut m.polar_count).range(2..=500));
-                    ui.label("Ângulo");
-                    ui.add(egui::DragValue::new(&mut m.polar_angle).range(-360.0..=360.0).suffix("°"));
-                });
-            }
-            _ => {}
-        }
-        ui.add_space(4.0);
-        ui.label(RichText::new("Matriz retangular da seleção").color(theme::TEXT_MUTED));
-        let mut run = false;
-        egui::Grid::new("matriz_ret").num_columns(4).spacing([4.0, 4.0]).show(ui, |ui| {
-            let m = &mut self.modify;
-            ui.label("Linhas");
-            ui.add(egui::DragValue::new(&mut m.rows).range(1..=200));
-            ui.label("Colunas");
-            ui.add(egui::DragValue::new(&mut m.cols).range(1..=200));
-            ui.end_row();
-            ui.label("ΔX");
-            ui.add(egui::DragValue::new(&mut m.dx).speed(0.1).range(-1000.0..=1000.0).suffix(" m"));
-            ui.label("ΔY");
-            ui.add(egui::DragValue::new(&mut m.dy).speed(0.1).range(-1000.0..=1000.0).suffix(" m"));
-            ui.end_row();
-        });
-        ui.add_space(4.0);
-        if action_tiles(ui, &[("Criar matriz", Glyph::RectArray, "Também pelo comando: matriz linhas colunas dx dy")]).is_some() {
-            run = true;
-        }
-        if run {
-            self.apply_array_rect();
+    fn strip_tools_of(&mut self, ui: &mut egui::Ui, items: &[(&str, Tool, &str)]) {
+        for &(label, tool, key) in items {
+            self.strip_tool(ui, label, tool, key);
         }
     }
 
-    fn drawer(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(8.0);
-        ui.label(RichText::new(self.group.name()).size(15.0).strong());
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.group {
+    /// Botões de ação (sem ferramenta): devolve o índice do que foi clicado.
+    fn strip_actions(ui: &mut egui::Ui, items: &[(&str, Glyph)]) -> Option<usize> {
+        let mut hit = None;
+        for (i, &(tip, g)) in items.iter().enumerate() {
+            if strip_button(ui, Art::Glyph(g), tip, false).clicked() {
+                hit = Some(i);
+            }
+        }
+        hit
+    }
+
+    fn strip_tools(&mut self, ui: &mut egui::Ui) {
+        self.strip_tool(ui, "Selecionar", Tool::Select, "V");
+        strip_separator(ui);
+        match self.group {
             Group::Draw => {
-                Self::section(ui, "Desenhar");
-                self.grid_of(
+                self.strip_tools_of(
                     ui,
                     &[
-                        ("Parede", Tool::Wall, "W"),
                         ("Linha", Tool::Line, ""),
                         ("Polilinha", Tool::Polyline, "PL"),
                         ("Círculo", Tool::Circle, "CI"),
                         ("Arco", Tool::Arc, "ARCO"),
                         ("Retângulo", Tool::Rect, "RECT"),
                         ("Elipse", Tool::Ellipse, "EL"),
-                        ("Ambiente", Tool::Room, "B"),
-                        ("Tronco", Tool::Pipe, "L"),
-                        ("Ramal", Tool::Branch, "R"),
                     ],
                 );
-                Self::section(ui, "Modificar");
-                self.modify_tools(ui);
-                Self::section(ui, "Anotação");
-                self.grid_of(ui, &[("Texto", Tool::Text, "T"), ("Cota", Tool::Dimension, "D")]);
-                Self::section(ui, "Propriedades");
-                self.style_controls(ui);
-                Self::section(ui, "Camadas");
-                self.layers(ui);
+                strip_separator(ui);
+                self.strip_tools_of(ui, &[("Parede", Tool::Wall, "W"), ("Ambiente", Tool::Room, "B")]);
+                strip_separator(ui);
+                self.strip_tools_of(ui, &[("Tronco", Tool::Pipe, "L"), ("Ramal", Tool::Branch, "R")]);
+            }
+            Group::Modify => {
+                self.strip_tools_of(
+                    ui,
+                    &[
+                        ("Mover", Tool::Move, "M"),
+                        ("Copiar", Tool::Copy, "CO"),
+                        ("Girar", Tool::Rotate, "RO"),
+                        ("Espelhar", Tool::Mirror, "MI"),
+                        ("Escala", Tool::Scale, "SC"),
+                    ],
+                );
+                strip_separator(ui);
+                self.strip_tools_of(
+                    ui,
+                    &[
+                        ("Deslocar", Tool::Offset, "O"),
+                        ("Aparar", Tool::Trim, "TR"),
+                        ("Estender", Tool::Extend, "EX"),
+                        ("Concordar", Tool::Fillet, "F"),
+                        ("Chanfrar", Tool::Chamfer, "CHA"),
+                        ("Quebrar", Tool::Break, "BR"),
+                        ("Matriz polar", Tool::PolarArray, "MATRIZPOLAR"),
+                    ],
+                );
+                strip_separator(ui);
+                match Self::strip_actions(
+                    ui,
+                    &[
+                        ("Girar a seleção 90° (Espaço)", Glyph::Rotate90),
+                        ("Explodir: separa polilinhas, retângulos e ambientes em segmentos (X)", Glyph::Explode),
+                        ("Apagar a seleção (Delete)", Glyph::Erase),
+                    ],
+                ) {
+                    Some(0) => self.rotate_selection(90.0),
+                    Some(1) => self.explode_selection(),
+                    Some(2) => self.erase(),
+                    _ => {}
+                }
             }
             Group::Network => {
-                Self::section(ui, "Tubulação");
-                self.grid_of(ui, &[("Tronco", Tool::Pipe, "L"), ("Ramal", Tool::Branch, "R")]);
-                Self::section(ui, "Distribuição");
-                self.symbol_grid(
+                self.strip_tools_of(ui, &[("Tronco", Tool::Pipe, "L"), ("Ramal", Tool::Branch, "R")]);
+                strip_separator(ui);
+                self.strip_tools_of(
                     ui,
                     &[
                         ("Válvula", Tool::Insert("valve"), ""),
@@ -2220,8 +2175,8 @@ impl PneumaApp {
                         ("Manômetro", Tool::Insert("gauge"), ""),
                     ],
                 );
-                Self::section(ui, "Tratamento do ar");
-                self.symbol_grid(
+                strip_separator(ui);
+                self.strip_tools_of(
                     ui,
                     &[
                         ("Compressor", Tool::Insert("compressor"), ""),
@@ -2230,11 +2185,11 @@ impl PneumaApp {
                         ("Secador", Tool::Insert("dryer"), ""),
                         ("Filtro", Tool::Insert("filter"), ""),
                         ("Separador", Tool::Insert("separator"), ""),
-                        ("Sep. água/óleo", Tool::Insert("oil_separator"), ""),
+                        ("Separador de água e óleo", Tool::Insert("oil_separator"), ""),
                     ],
                 );
-                Self::section(ui, "Preparação");
-                self.symbol_grid(
+                strip_separator(ui);
+                self.strip_tools_of(
                     ui,
                     &[
                         ("Lubrifil", Tool::Insert("frl"), ""),
@@ -2242,102 +2197,73 @@ impl PneumaApp {
                         ("Lubrificador", Tool::Insert("lubricator"), ""),
                     ],
                 );
-                Self::section(ui, "Cantos");
-                self.grid_of(ui, &[("Curva/joelho", Tool::Fitting, "")]);
-                match action_tiles(
+                strip_separator(ui);
+                self.strip_tool(ui, "Curva/joelho num canto", Tool::Fitting, "");
+                match Self::strip_actions(
                     ui,
-                    &[
-                        ("Curvas em todos", Glyph::Bends, "Curvas lentas em todos os cantos"),
-                        ("Joelhos em todos", Glyph::Elbows, "Joelhos de 90° em todos os cantos"),
-                    ],
+                    &[("Curvas lentas em todos os cantos", Glyph::Bends), ("Joelhos de 90° em todos os cantos", Glyph::Elbows)],
                 ) {
                     Some(0) => self.set_all_fittings(geom::BEND),
                     Some(1) => self.set_all_fittings(geom::ELBOW),
                     _ => {}
                 }
-                if let Some(d) = &self.doc {
-                    let t = engineering::totals(&d.project);
-                    Self::section(ui, "Resumo");
-                    ui.label(format!("Tronco: {} m", fmt::num(t.main_m, 1)));
-                    ui.label(format!("Ramais: {} m", fmt::num(t.branch_m, 1)));
-                    ui.label(format!("Consumo: {} m³/h em {} ponto(s)", fmt::num(t.demand_m3h, 0), t.consumers));
-                    ui.label(format!("Cantos: {}", d.net.corners.len()));
-                }
             }
             Group::Annotate => {
-                Self::section(ui, "Anotação");
-                self.grid_of(ui, &[("Texto", Tool::Text, "T"), ("Cota", Tool::Dimension, "D"), ("Linha auxiliar", Tool::Line, "")]);
-                Self::section(ui, "Propriedades");
-                self.style_controls(ui);
+                self.strip_tools_of(ui, &[("Texto", Tool::Text, "T"), ("Cota", Tool::Dimension, "D"), ("Linha auxiliar", Tool::Line, "")]);
             }
             Group::Tools => {
-                Self::section(ui, "Medição");
-                self.grid_of(ui, &[("Medir", Tool::Measure, "Ctrl+M")]);
-                Self::section(ui, "Edição");
-                match action_tiles(
+                self.strip_tool(ui, "Medir", Tool::Measure, "Ctrl+M");
+                strip_separator(ui);
+                match Self::strip_actions(
                     ui,
-                    &[
-                        ("Desfazer", Glyph::Undo, "Ctrl+Z"),
-                        ("Refazer", Glyph::Redo, "Ctrl+Y"),
-                        ("Selecionar tudo", Glyph::SelectAll, "Ctrl+A"),
-                    ],
+                    &[("Desfazer (Ctrl+Z)", Glyph::Undo), ("Refazer (Ctrl+Y)", Glyph::Redo), ("Selecionar tudo (Ctrl+A)", Glyph::SelectAll)],
                 ) {
                     Some(0) => self.undo(),
                     Some(1) => self.redo(),
                     Some(2) => self.select_all(),
                     _ => {}
                 }
-                Self::section(ui, "Diagnóstico");
-                match action_tiles(
-                    ui,
-                    &[("Registro", Glyph::Log, "Registro de eventos"), ("Pasta", Glyph::Folder, "Abrir a pasta de registros")],
-                ) {
+                strip_separator(ui);
+                match Self::strip_actions(ui, &[("Registro de eventos", Glyph::Log), ("Abrir a pasta de registros", Glyph::Folder)]) {
                     Some(0) => self.log_open = true,
                     Some(1) => {
                         logs::open_folder(&logs::folder());
                     }
                     _ => {}
                 }
-                Self::section(ui, "Ainda na versão em Python");
-                ui.label(
-                    RichText::new(
-                        "Dimensionamento, verificação da rede, isométrica, folhas PDF, DXF, materiais e memorial continuam na versão em Python por enquanto.",
-                    )
-                    .color(theme::TEXT_MUTED)
-                    .size(12.0),
-                );
             }
             Group::View => {
-                Self::section(ui, "Desenho");
-                ui.checkbox(&mut self.grid_visible, "Grade (F7)");
-                ui.checkbox(&mut self.ortho, "Ortogonal (F8)");
-                ui.checkbox(&mut self.snap, "Encaixe nos objetos (F9)");
-                ui.checkbox(&mut self.grid_snap, "Prender à grade (Shift+F9)");
-                let step = self.doc.as_ref().map(|d| d.project.grid_m());
-                if let Some(mut step) = step {
-                    let changed = ui
-                        .horizontal(|ui| {
-                            ui.label("Passo da grade");
-                            ui.add(
-                                egui::DragValue::new(&mut step)
-                                    .range(0.01..=100.0)
-                                    .speed(0.01)
-                                    .max_decimals(2)
-                                    .suffix(" m")
-                                    .custom_formatter(|v, _| fmt::short(v).replace('.', ","))
-                                    .custom_parser(|t| fmt::parse(t)),
-                            )
-                            .changed()
-                        })
-                        .inner;
-                    if changed {
+                for (label, tip, flag) in [
+                    ("Grade", "Mostrar a grade (F7)", &mut self.grid_visible),
+                    ("Orto", "Ortogonal (F8)", &mut self.ortho),
+                    ("Encaixe", "Encaixe nos objetos (F9)", &mut self.snap),
+                    ("Na grade", "Prender os pontos à grade (Shift+F9)", &mut self.grid_snap),
+                ] {
+                    let text = RichText::new(label).size(12.5).color(if *flag { theme::ACCENT } else { theme::TEXT_MUTED });
+                    if ui.add(egui::Button::new(text).frame(false)).on_hover_text(tip).clicked() {
+                        *flag = !*flag;
+                    }
+                    ui.add_space(4.0);
+                }
+                if let Some(mut step) = self.doc.as_ref().map(|d| d.project.grid_m()) {
+                    ui.label(RichText::new("Passo").size(12.5).color(theme::TEXT_MUTED));
+                    let r = ui.add(
+                        egui::DragValue::new(&mut step)
+                            .range(0.01..=100.0)
+                            .speed(0.01)
+                            .max_decimals(2)
+                            .suffix(" m")
+                            .custom_formatter(|v, _| fmt::short(v).replace('.', ","))
+                            .custom_parser(|t| fmt::parse(t)),
+                    );
+                    if r.on_hover_text("Passo da grade (0,01 a 100 m)").changed() {
                         self.set_grid((step * 100.0).round() / 100.0);
                     }
                 }
-                Self::section(ui, "Zoom");
-                let factor = match action_tiles(
+                strip_separator(ui);
+                let factor = match Self::strip_actions(
                     ui,
-                    &[("Ajustar", Glyph::Fit, "Ajustar o desenho à tela"), ("Aproximar", Glyph::ZoomIn, "Roda do mouse"), ("Afastar", Glyph::ZoomOut, "Roda do mouse")],
+                    &[("Ajustar o desenho à tela", Glyph::Fit), ("Aproximar (roda do mouse)", Glyph::ZoomIn), ("Afastar (roda do mouse)", Glyph::ZoomOut)],
                 ) {
                     Some(0) => {
                         self.fit();
@@ -2351,11 +2277,88 @@ impl PneumaApp {
                     let r = d.canvas;
                     d.view.zoom_at(r, f, r.center());
                 }
-                ui.checkbox(&mut self.props_open, "Propriedades (Ctrl+1)");
-                Self::section(ui, "Camadas");
-                self.layers(ui);
+                strip_separator(ui);
+                let text = RichText::new("Propriedades").size(12.5).color(if self.props_open { theme::ACCENT } else { theme::TEXT_MUTED });
+                if ui.add(egui::Button::new(text).frame(false)).on_hover_text("Painel de propriedades (Ctrl+1)").clicked() {
+                    self.props_open = !self.props_open;
+                }
             }
+        }
+        self.strip_params(ui);
+    }
+
+    /// Valores da ferramenta ativa, logo depois dos ícones.
+    fn strip_params(&mut self, ui: &mut egui::Ui) {
+        let m = &mut self.modify;
+        let label = |ui: &mut egui::Ui, t: &str| {
+            ui.label(RichText::new(t).size(12.5).color(theme::TEXT_MUTED));
+        };
+        match self.tool {
+            Tool::Offset => {
+                strip_separator(ui);
+                label(ui, "Distância");
+                ui.add(meters(&mut m.offset, 0.001));
+            }
+            Tool::Fillet => {
+                strip_separator(ui);
+                label(ui, "Raio");
+                ui.add(meters(&mut m.fillet, 0.0));
+            }
+            Tool::Chamfer => {
+                strip_separator(ui);
+                label(ui, "Distância");
+                ui.add(meters(&mut m.chamfer, 0.0));
+            }
+            Tool::Mirror => {
+                strip_separator(ui);
+                ui.checkbox(&mut m.keep_original, "Manter os originais");
+            }
+            Tool::PolarArray => {
+                strip_separator(ui);
+                label(ui, "Itens");
+                ui.add(egui::DragValue::new(&mut m.polar_count).range(2..=500));
+                label(ui, "Ângulo");
+                ui.add(egui::DragValue::new(&mut m.polar_angle).range(-360.0..=360.0).suffix("°"));
+            }
+            _ => {}
+        }
+    }
+
+    /// Quadros que abrem da direita da faixa (estão em ordem inversa por causa do layout da direita).
+    fn strip_menus(&mut self, ui: &mut egui::Ui) {
+        let title = |t: &str| RichText::new(t).size(12.5).color(theme::TEXT_MUTED);
+        ui.menu_button(title("Camadas"), |ui| {
+            ui.set_min_width(240.0);
+            self.layers(ui);
         });
+        ui.menu_button(title("Estilo"), |ui| {
+            ui.set_min_width(240.0);
+            self.style_controls(ui);
+        });
+        if self.group == Group::Modify {
+            ui.menu_button(title("Matriz"), |ui| {
+                ui.set_min_width(240.0);
+                ui.label(RichText::new("Matriz retangular da seleção").color(theme::TEXT_MUTED));
+                egui::Grid::new("matriz_ret").num_columns(4).spacing([4.0, 4.0]).show(ui, |ui| {
+                    let m = &mut self.modify;
+                    ui.label("Linhas");
+                    ui.add(egui::DragValue::new(&mut m.rows).range(1..=200));
+                    ui.label("Colunas");
+                    ui.add(egui::DragValue::new(&mut m.cols).range(1..=200));
+                    ui.end_row();
+                    ui.label("ΔX");
+                    ui.add(egui::DragValue::new(&mut m.dx).speed(0.1).range(-1000.0..=1000.0).suffix(" m"));
+                    ui.label("ΔY");
+                    ui.add(egui::DragValue::new(&mut m.dy).speed(0.1).range(-1000.0..=1000.0).suffix(" m"));
+                    ui.end_row();
+                });
+                ui.add_space(4.0);
+                if ui.button("Criar matriz").on_hover_text("Também pelo comando: matriz linhas colunas dx dy").clicked() {
+                    self.apply_array_rect();
+                    ui.close();
+                }
+            });
+        }
     }
 
     fn style_controls(&mut self, ui: &mut egui::Ui) {
@@ -3644,19 +3647,10 @@ impl eframe::App for PneumaApp {
                 .exact_size(26.0)
                 .frame(egui::Frame::new().fill(theme::STATUS_BAR).inner_margin(Margin::symmetric(10, 2)))
                 .show(ui, |ui| self.status_bar(ui));
-            egui::Panel::left("trilho")
-                .exact_size(76.0)
-                .resizable(false)
-                .frame(egui::Frame::new().fill(theme::RAIL))
-                .show(ui, |ui| self.rail(ui));
-            if self.drawer_open {
-                egui::Panel::left("gaveta")
-                    .default_size(252.0)
-                    .size_range(220.0..=420.0)
-                    .resizable(true)
-                    .frame(egui::Frame::new().fill(theme::DRAWER).inner_margin(Margin::symmetric(10, 4)))
-                    .show(ui, |ui| self.drawer(ui));
-            }
+            egui::Panel::top("faixa")
+                .exact_size(42.0)
+                .frame(egui::Frame::new().fill(theme::DRAWER).stroke(Stroke::new(1.0, theme::RIBBON_LINE)))
+                .show(ui, |ui| self.strip(ui));
             let has_selection = self.doc.as_ref().is_some_and(|d| !d.selected.is_empty());
             if self.props_open && has_selection {
                 egui::Panel::right("propriedades")
@@ -3804,11 +3798,6 @@ fn newest_crash_after(last_exit: i64) -> Option<PathBuf> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Icon {
-    Draw,
-    Network,
-    Annotate,
-    Tools,
-    View,
     Menu,
     Undo,
     Redo,
@@ -3861,44 +3850,6 @@ fn paint_icon(p: &egui::Painter, c: Pos2, icon: Icon, color: Color32) {
         }).collect()
     };
     match icon {
-        Icon::Draw => {
-            // lápis inclinado
-            poly(&[vec2(-7.0, 7.0), vec2(-6.0, 3.0), vec2(4.0, -7.0), vec2(7.0, -4.0), vec2(-3.0, 6.0)], true);
-            line(vec2(-6.0, 3.0), vec2(-3.0, 6.0));
-            line(vec2(2.0, -5.0), vec2(5.0, -2.0));
-        }
-        Icon::Network => {
-            // tubulação em L com nós
-            poly(&[vec2(-7.0, -5.0), vec2(5.0, -5.0), vec2(5.0, 7.0)], false);
-            line(vec2(-1.0, -5.0), vec2(-1.0, 3.0));
-            for v in [vec2(-7.0, -5.0), vec2(-1.0, 3.0), vec2(5.0, 7.0)] {
-                p.circle_filled(c + v, 2.2, color);
-            }
-        }
-        Icon::Annotate => {
-            // "T" com régua de cota embaixo
-            line(vec2(-6.0, -7.0), vec2(6.0, -7.0));
-            line(vec2(0.0, -7.0), vec2(0.0, 2.0));
-            line(vec2(-7.0, 6.0), vec2(7.0, 6.0));
-            line(vec2(-7.0, 3.5), vec2(-7.0, 8.5));
-            line(vec2(7.0, 3.5), vec2(7.0, 8.5));
-        }
-        Icon::Tools => {
-            // régua de medir
-            poly(&[vec2(-8.0, 2.0), vec2(2.0, -8.0), vec2(8.0, -2.0), vec2(-2.0, 8.0)], true);
-            for i in 0..4 {
-                let t = -4.5 + i as f32 * 3.0;
-                line(vec2(t, -t + 0.5) * 0.9 + vec2(-0.5, -0.5), vec2(t + 1.6, -t + 2.1) * 0.9 + vec2(-0.5, -0.5));
-            }
-        }
-        Icon::View => {
-            // olho
-            let mut top = arc(vec2(0.0, 6.0), 11.0, -2.4, -0.74);
-            let bottom = arc(vec2(0.0, -6.0), 11.0, 0.74, 2.4);
-            top.extend(bottom);
-            poly(&top, true);
-            p.circle_stroke(c, 2.8, s);
-        }
         Icon::Menu => {
             for y in [-5.0, 0.0, 5.0] {
                 line(vec2(-7.0, y), vec2(7.0, y));
@@ -3971,7 +3922,6 @@ enum Glyph {
     Chamfer,
     Break,
     PolarArray,
-    RectArray,
     Rotate90,
     Explode,
     Erase,
@@ -4263,11 +4213,6 @@ fn paint_glyph(p: &egui::Painter, c: Pos2, k: f32, g: Glyph, color: Color32) {
             }
             pen.dot(0.0, 0.0, 1.3);
         }
-        Glyph::RectArray => {
-            for (x, y) in [(-8.0, -6.0), (-1.5, -6.0), (5.0, -6.0), (-8.0, 1.0), (-1.5, 1.0), (5.0, 1.0)] {
-                pen.rect(x, y, x + 4.5, y + 4.5);
-            }
-        }
         Glyph::Rotate90 => {
             let a = pen.arc(0.0, 0.0, 8.0, -PI, -FRAC_PI_2 + 0.1);
             pen.path(&a[..18], false);
@@ -4368,45 +4313,29 @@ fn paint_art(p: &egui::Painter, area: Rect, art: Art, color: Color32, background
 }
 
 /// Botão quadrado com o ícone em cima e o nome embaixo.
-fn tile(ui: &mut egui::Ui, size: Vec2, label: &str, art: Art, active: bool, enabled: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
-    if !ui.is_rect_visible(rect) {
-        return resp;
-    }
-    let p = ui.painter();
-    let hovered = enabled && resp.hovered();
-    // Sem fundo nem borda: o botão é só o ícone e o nome; a ferramenta ativa fica azul.
-    let fill = theme::DRAWER;
-    let ink = if !enabled {
-        theme::DISABLED
-    } else if active {
-        theme::ACCENT
-    } else if hovered {
-        theme::TEXT
-    } else {
-        hex_mix(theme::TEXT, theme::TEXT_MUTED)
+/// Botão da faixa: só o ícone, sem fundo nem borda; a ferramenta ativa fica azul.
+fn strip_button(ui: &mut egui::Ui, art: Art, tip: &str, active: bool) -> egui::Response {
+    let size = match art {
+        Art::Symbol(_) => vec2(38.0, 34.0),
+        Art::Glyph(_) => vec2(34.0, 34.0),
     };
-    let label_h = 15.0;
-    let art_area = Rect::from_min_max(rect.min + vec2(4.0, 4.0), rect.max - vec2(4.0, label_h + 3.0));
-    paint_art(p, art_area, art, ink, fill);
-    let mut font = FontId::proportional(10.5);
-    let mut galley = p.layout_no_wrap(label.to_string(), font.clone(), theme::TEXT);
-    if galley.size().x > rect.width() - 6.0 {
-        font = FontId::proportional(9.5);
-        galley = p.layout_no_wrap(label.to_string(), font, theme::TEXT);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let ink = if active {
+            theme::ACCENT
+        } else if resp.hovered() {
+            theme::TEXT
+        } else {
+            hex_mix(theme::TEXT, theme::TEXT_MUTED)
+        };
+        paint_art(ui.painter(), rect.shrink(3.0), art, ink, theme::DRAWER);
     }
-    let text_color = if !enabled {
-        theme::DISABLED
-    } else if active {
-        theme::ACCENT
-    } else if hovered {
-        theme::TEXT
-    } else {
-        theme::TEXT_MUTED
-    };
-    let pos = pos2_center_bottom(rect, galley.size(), label_h);
-    p.galley(pos, galley, text_color);
-    if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
+    resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn strip_separator(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(13.0, 24.0), Sense::hover());
+    ui.painter().vline(rect.center().x, rect.y_range(), Stroke::new(1.0, theme::RIBBON_LINE));
 }
 
 fn hex_mix(a: Color32, b: Color32) -> Color32 {
@@ -4417,46 +4346,3 @@ fn hex_mix(a: Color32, b: Color32) -> Color32 {
     )
 }
 
-fn pos2_center_bottom(rect: Rect, size: Vec2, band: f32) -> Pos2 {
-    Pos2::new(rect.center().x - size.x / 2.0, rect.max.y - band / 2.0 - size.y / 2.0 - 2.0)
-}
-
-/// Distribui `n` botões em colunas que ocupam a largura da gaveta.
-fn tile_rows(ui: &mut egui::Ui, n: usize, min_w: f32, h: f32, mut each: impl FnMut(&mut egui::Ui, usize, Vec2)) {
-    let gap = 4.0;
-    let avail = ui.available_width();
-    let cols = (((avail + gap) / (min_w + gap)).floor() as usize).max(2);
-    let w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).floor();
-    let mut i = 0;
-    while i < n {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            for j in i..(i + cols).min(n) {
-                each(ui, j, vec2(w, h));
-            }
-        });
-        ui.add_space(gap - ui.spacing().item_spacing.y);
-        i += cols;
-    }
-}
-
-/// Linha de botões de ação (sem ferramenta): devolve o índice do que foi clicado.
-fn action_tiles(ui: &mut egui::Ui, items: &[(&str, Glyph, &str)]) -> Option<usize> {
-    let mut hit = None;
-    tile_rows(ui, items.len(), TILE_MIN_W, TILE_H, |ui, i, size| {
-        let (label, g, tip) = items[i];
-        let mut r = tile(ui, size, label, Art::Glyph(g), false, true);
-        if !tip.is_empty() {
-            r = r.on_hover_text(tip);
-        }
-        if r.clicked() {
-            hit = Some(i);
-        }
-    });
-    hit
-}
-
-const TILE_MIN_W: f32 = 60.0;
-const TILE_H: f32 = 52.0;
-const SYMBOL_TILE_MIN_W: f32 = 100.0;
-const SYMBOL_TILE_H: f32 = 66.0;

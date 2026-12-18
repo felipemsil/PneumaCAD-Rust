@@ -36,13 +36,9 @@ A cópia instalada procura versões novas ao abrir, no máximo a cada 6 horas (d
 
 O download confere o tamanho e o SHA-256 publicados pelo GitHub. Depois o app fecha (perguntando antes se há alterações não salvas), roda o instalador em silêncio e abre de novo. Sem rede ou sem versão nova, nada aparece; só fica no registro.
 
-Para publicar uma versão nova:
+Para publicar uma versão nova, basta aumentar `version` no `Cargo.toml` e enviar à `main`. O workflow `.github/workflows/publicar-versao.yml` vê que ainda não existe a tag `vX.Y.Z` com esse número, roda os testes no Windows, monta o `.exe` e o instalador, cria a tag e publica a versão com o `PneumaCAD-setup-x64.exe` anexado. As cópias instaladas encontram a versão na próxima abertura. Cada versão enviada à `main` fica pública na hora.
 
-1. Aumente `version` no `Cargo.toml` e faça o commit.
-2. Crie e envie a tag com o mesmo número: `git tag v0.6.0` e `git push origin v0.6.0`.
-3. O workflow `.github/workflows/publicar-versao.yml` roda os testes no Windows, monta o `.exe` e o instalador e cria a versão com o `PneumaCAD-setup-x64.exe` anexado. As cópias instaladas encontram a versão na próxima abertura.
-
-Pelo site também funciona: em **Releases › Draft a new release**, crie a tag `v0.6.0`, anexe o `PneumaCAD-setup-x64.exe` (gerado por `installer/build.sh`) e publique; o workflow troca o anexo pelo instalador montado no Windows.
+Também funciona criar a tag à mão (`git tag v0.7.0` e `git push origin v0.7.0`) ou pelo site, em **Releases › Draft a new release**: o workflow monta o instalador e troca o anexo. Se a versão já existir, nada é criado em dobro.
 
 O executável não é assinado, então o Windows SmartScreen pode avisar na primeira vez ("Mais informações › Executar assim mesmo").
 
@@ -88,13 +84,13 @@ O servidor trabalha sobre arquivos e não mexe numa janela aberta: salve pelo ag
 
 ## O que já funciona
 
-- **Visual:** tons de azul da versão em Python, abas no cabeçalho (Início e o projeto), caixa de comando centralizada (Ctrl+L), trilho de ferramentas à esquerda (Desenho, Rede de ar, Anotar, Ferramentas, Vista) com gaveta, propriedades à direita (Ctrl+1), barra de estado com coordenadas, totais da rede e Encaixe/Na grade/Orto/Grade, cursor em anel e Página Iniciar com recentes e guias. Toda a gaveta usa botões só com ícone e nome, sem fundo nem borda (a ferramenta ativa fica azul), e os componentes da Rede de ar mostram o próprio símbolo ISO. O zoom vai de 0,00001 a 100 000 px/m (a grade se divide até 1 mm).
+- **Visual:** tons de azul da versão em Python, abas no cabeçalho (Início e o projeto), caixa de comando centralizada (Ctrl+L), faixa fina de ferramentas no topo (Desenho, Modificar, Rede de ar, Anotar, Ferramentas, Vista: o nome da categoria em texto e, ao lado, só os ícones; Estilo, Camadas e Matriz abrem da direita da faixa), propriedades à direita (Ctrl+1), barra de estado com coordenadas, totais da rede e Encaixe/Na grade/Orto/Grade, cursor em anel e Página Iniciar com recentes e guias. Os botões da faixa são só o ícone, sem fundo nem borda (a ferramenta ativa fica azul, e o nome aparece ao passar o mouse), e os componentes da Rede de ar mostram o próprio símbolo ISO. O zoom vai de 0,00001 a 100 000 px/m (a grade se divide até 1 mm).
 - **Arquivos:** abre `.pnm` e `.pneuma` e salva `.pnm` no mesmo formato da versão em Python (o teste `tests/formato.rs` confere que o arquivo salvo é idêntico, byte a byte, ao do Python). Cópia `nome.pnm.bak` ao regravar, aviso de alterações não salvas ao fechar, abrir ou criar outro.
 - **Desenho:** parede (linha dupla, espessura e preenchimento), linha, polilinha (Enter/botão direito termina, C fecha, Backspace volta), círculo, arco por 3 pontos, retângulo, elipse, ambiente, cota, texto. Cor, tipo de linha, espessura e hachura.
 - **Rede de ar:** tronco e ramal em cliques contínuos, curva lenta ou joelho nos cantos (um a um ou todos), tês e pontas abertas marcados, e os 14 componentes ISO 1219 (válvula, consumo, purgador, compressor, resfriador, reservatório, secador, filtro, separador, separador de água e óleo, lubrifil, regulador, lubrificador, manômetro), com designação automática (0V1, PC01…) e rotação (Espaço).
 - **Pontos livres:** por padrão o clique fica onde o mouse está (o tronco começa em qualquer ponto); o encaixe nos objetos (F9) continua ligado e prender à grade é opcional (Shift+F9, ou Vista › Prender à grade). O passo da grade vai de 0,01 a 100 m e começa em 0,01 m em projetos novos.
 - **Edição:** seleção por clique, Shift, janela e cruzamento; mover arrastando; alças para editar pontos; mover, copiar e apagar; medir; desfazer e refazer (200 passos); camadas com mostrar, esconder e bloquear.
-- **Modificar, como no AutoCAD:** girar (RO), espelhar (MI), escala (SC), deslocar/paralela (O), aparar (TR), estender (EX), concordar (F), chanfrar (CHA), quebrar (BR), explodir (X), matriz retangular (AR linhas colunas dx dy) e matriz polar. Cada ferramenta mostra a prévia antes do clique e os parâmetros na gaveta.
+- **Modificar, como no AutoCAD:** girar (RO), espelhar (MI), escala (SC), deslocar/paralela (O), aparar (TR), estender (EX), concordar (F), chanfrar (CHA), quebrar (BR), explodir (X), matriz retangular (AR linhas colunas dx dy) e matriz polar. Cada ferramenta mostra a prévia antes do clique e os parâmetros na faixa, ao lado dos ícones.
 - **DXF:** abre `.dxf` (ASCII, R12 a R2018) como projeto novo ou insere no projeto aberto (menu › Importar DXF…), na camada Planta baixa: linhas, polilinhas com arcos, círculos, arcos, elipses, splines, textos, MTEXT e blocos (com rotação, escala, espelho e MINSERT). Lê a unidade do arquivo ($INSUNITS) ou sugere pelo tamanho, deixa trocar, e pode trazer o desenho para perto da origem. Pula camadas desligadas e o espaço do papel. DXF binário e DWG são recusados com aviso.
 - **Precisão:** grade, ortogonal, encaixe em extremidades, meios, centros, quadrantes, inserção, interseção e perpendicular, distância digitada na direção do cursor, coordenadas absolutas, relativas (`@2,3`) e polares (`@5<90`).
 - **Comandos** com os mesmos nomes da versão em Python (TRONCO 0 0 10 0, RAMAL, PAREDE, CIRCULO 10 10 3, PL 0,0 5,0 5,3, TEXTO 2 3 Produção, VALVULA 18 10 90, MOVER 2 3, COPIAR, GIRAR 45, PASSO 0,5, Z E, DESFAZER…), com Tab para completar, ↑/↓ para o histórico e sugestão quando o nome vem errado.
@@ -102,7 +98,7 @@ O servidor trabalha sobre arquivos e não mexe numa janela aberta: salve pelo ag
 
 ## Logo e tela de carregamento
 
-O logo é o "P" azul de canto chanfrado, com uma faixa diagonal e duas dobras escuras, redesenhado por geometria em `src/logo.rs` a partir da imagem de referência (sem arquivos de imagem no código). Ele vira o ícone da janela, o ícone embutido no `.exe` (`build.rs` + `assets/pneumacad.rc`) e os ícones do instalador em `assets/` (`pneumacad.ico` do app e `pneumacad-arquivo.ico` dos projetos `.pnm`). Para gerar de novo as imagens: `cargo run --release --example logo -- pasta` e converter os `.pam` com o ImageMagick.
+O logo é o "P" branco de canto chanfrado dentro de um círculo azul, desenhado por geometria em `src/logo.rs` (sem arquivos de imagem no código). Ele vira o ícone da janela, o ícone embutido no `.exe` (`build.rs` + `assets/pneumacad.rc`) e os ícones do instalador em `assets/` (`pneumacad.ico` do app e `pneumacad-arquivo.ico` dos projetos `.pnm`: folha azul deitada com dobra no canto, o P branco, um manômetro e traços de tubulação). Para gerar de novo as imagens: `cargo run --release --example logo -- pasta` e converter os `.pam` com o ImageMagick.
 
 Ao abrir, o programa mostra a tela de carregamento "Planta técnica" (`src/splash.rs`) numa janela pequena e centralizada por cerca de 1,4 s, enquanto a rede de ar vai sendo desenhada; um clique ou Esc pula. Depois a janela ganha bordas e abre maximizada, já com o arquivo pedido aberto. Prévia em loop: `cargo run --release --example tela_de_carregamento`.
 
@@ -134,6 +130,6 @@ Ao abrir, o programa mostra a tela de carregamento "Planta técnica" (`src/splas
 | `assets/` | Ícones do app e dos arquivos `.pnm`, logo em PNG |
 | `src/update.rs` | Atualização automática pelo GitHub Releases |
 | `installer/` | Instalador NSIS e script de montagem |
-| `.github/workflows/` | Testes a cada envio e publicação da versão ao criar a tag |
+| `.github/workflows/` | Testes a cada envio e publicação da versão quando o número muda |
 | `src/logs.rs` | Registro de eventos e relatórios de falha |
 | `src/history.rs` | Desfazer e refazer |

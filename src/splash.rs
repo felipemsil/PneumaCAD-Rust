@@ -28,7 +28,7 @@ pub fn step_name(progress: f32) -> &'static str {
 /// Textura do logo (sem fundo), para desenhar sobre a tela escura.
 pub fn logo_texture(ctx: &egui::Context) -> TextureHandle {
     let side = 192;
-    let image = egui::ColorImage::from_rgba_unmultiplied([side, side], &logo::rgba(side as u32, false));
+    let image = egui::ColorImage::from_rgba_unmultiplied([side, side], &logo::rgba(side as u32));
     ctx.load_texture("logo-pneumacad", image, egui::TextureOptions::LINEAR)
 }
 

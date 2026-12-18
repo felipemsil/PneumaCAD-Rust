@@ -1,13 +1,11 @@
-//! Logo do PneumaCAD: o "P" azul da imagem de referência do Felipe, com o canto superior chanfrado,
-//! uma faixa diagonal que sobe da haste até o olho da letra e duas dobras azul-escuras.
+//! Logo do PneumaCAD: o "P" da imagem de referência do Felipe, branco num círculo azul. A letra tem o canto superior chanfrado,
+//! uma faixa diagonal que sobe da haste até o olho e duas dobras, azul-claras sobre o branco.
 //! Redesenhado por geometria a partir da imagem (coordenadas em pixels da referência, 457 × 361)
 //! e rasterizado sem dependências, para o ícone da janela, a tela de carregamento e os .ico.
 
 /// Azul da letra e azul-escuro das dobras (cores da referência).
 pub const BLUE: [u8; 3] = [0x1f, 0x4e, 0xd8];
 pub const FOLD: [u8; 3] = [0x1b, 0x28, 0x42];
-/// Fundo escuro do ícone do app.
-pub const TILE: [u8; 3] = [0x1b, 0x21, 0x29];
 
 // Dobras: logo abaixo do chanfro e no canto de baixo do olho, onde a faixa entra.
 const FOLD_A: [(f32, f32); 3] = [(111.0, 128.0), (166.0, 128.0), (166.0, 142.0)];
@@ -55,19 +53,74 @@ pub fn sample(x: f32, y: f32) -> Option<[u8; 3]> {
     }
 }
 
-fn in_rounded(x: f32, y: f32, r: f32) -> bool {
-    let cx = x.clamp(r, 100.0 - r);
-    let cy = y.clamp(r, 100.0 - r);
-    (x - cx).powi(2) + (y - cy).powi(2) <= r * r && (0.0..=100.0).contains(&x) && (0.0..=100.0).contains(&y)
+/// Branco da letra no logo e azul-claro das dobras sobre o azul.
+pub const WHITE: [u8; 3] = [0xff, 0xff, 0xff];
+pub const LIGHT_FOLD: [u8; 3] = [0xa9, 0xbd, 0xf2];
+
+/// Letra na caixa de 100, com `k` de escala em torno de (cx, cy): branca, com dobras azul-claras.
+fn white_letter(x: f32, y: f32, k: f32, cx: f32, cy: f32) -> Option<[u8; 3]> {
+    sample((x - cx) / k + 50.0, (y - cy) / k + 50.0).map(|c| if c == FOLD { LIGHT_FOLD } else { WHITE })
 }
 
-/// Imagem RGBA (alfa separado) de `size` × `size`. Com `tile`, a letra vai sobre um quadrado escuro de
-/// cantos arredondados (ícone do app); sem, fica sobre fundo transparente.
-pub fn rgba(size: u32, tile: bool) -> Vec<u8> {
-    let n = 4; // amostras por lado em cada pixel (antisserrilhado)
+/// Logo do app: o P branco dentro de um círculo azul (caixa de 100 × 100).
+pub fn badge(x: f32, y: f32) -> Option<[u8; 3]> {
+    if (x - 50.0).powi(2) + (y - 50.0).powi(2) > 50.0 * 50.0 {
+        return None;
+    }
+    Some(white_letter(x, y, 0.6, 49.0, 50.0).unwrap_or(BLUE))
+}
+
+/// Ícone dos arquivos .pnm: folha deitada no azul do logo, canto de cima dobrado em azul-escuro,
+/// o P branco à esquerda e, à direita, um manômetro e trechos de tubo em traço reto.
+pub fn document(x: f32, y: f32) -> Option<[u8; 3]> {
+    let (x0, y0, x1, y1, fold) = (1.5, 17.0, 98.5, 83.0, 22.0);
+    if !(x0..=x1).contains(&x) || !(y0..=y1).contains(&y) {
+        return None;
+    }
+    // canto dobrado: corta o canto superior direito e desenha a aba em azul-escuro
+    let d = (x - (x1 - fold)) + (y0 - y); // > 0 acima da diagonal do canto
+    if x > x1 - fold && y < y0 + fold {
+        if d > 0.0 {
+            return None;
+        }
+        if x >= x1 - fold && y <= y0 + fold {
+            return Some(FOLD);
+        }
+    }
+    if let Some(c) = white_letter(x, y, 0.52, 27.0, 52.0) {
+        return Some(c);
+    }
+    // manômetro: anel, ponteiro em diagonal com ponta triangular e haste até o tubo
+    let (mx, my, r, w) = (69.0, 49.0, 10.5, 3.0);
+    let dist = ((x - mx).powi(2) + (y - my).powi(2)).sqrt();
+    if (r - w..=r).contains(&dist) {
+        return Some(WHITE);
+    }
+    let (u, v) = ((x - mx + y - my) / 2f32.sqrt(), (x - mx - (y - my)) / 2f32.sqrt());
+    // u ao longo de (1,1)/√2 é a perpendicular; v ao longo de (1,-1)/√2 é o ponteiro
+    if u.abs() <= 1.1 && (-6.0..=3.0).contains(&v) {
+        return Some(WHITE);
+    }
+    if (3.0..=7.0).contains(&v) && u.abs() <= (7.0 - v) * 0.8 {
+        return Some(WHITE);
+    }
+    if (mx - 1.5..=mx + 1.5).contains(&x) && (my + r - 0.5..=64.0).contains(&y) {
+        return Some(WHITE);
+    }
+    // tubo (traço grosso) e linha fina embaixo, pontas retas
+    if (55.0..=92.0).contains(&x) && (62.5..=66.5).contains(&y) {
+        return Some(WHITE);
+    }
+    if (55.0..=82.0).contains(&x) && (71.0..=73.0).contains(&y) {
+        return Some(WHITE);
+    }
+    Some(BLUE)
+}
+
+/// Rasteriza `f` (caixa de 100 × 100) em RGBA de `size` × `size`, com antisserrilhado 4 × 4.
+pub fn render(size: u32, f: impl Fn(f32, f32) -> Option<[u8; 3]>) -> Vec<u8> {
+    let n = 4;
     let s = size as f32;
-    // No ícone a letra fica um pouco menor, com margem dentro do quadrado.
-    let (scale, shift) = if tile { (0.8, 10.0) } else { (1.0, 0.0) };
     let mut out = Vec::with_capacity((size * size * 4) as usize);
     for j in 0..size {
         for i in 0..size {
@@ -76,9 +129,7 @@ pub fn rgba(size: u32, tile: bool) -> Vec<u8> {
                 for si in 0..n {
                     let x = (i as f32 + (si as f32 + 0.5) / n as f32) / s * 100.0;
                     let y = (j as f32 + (sj as f32 + 0.5) / n as f32) / s * 100.0;
-                    let color = sample((x - shift) / scale, (y - shift) / scale)
-                        .or_else(|| (tile && in_rounded(x, y, 22.0)).then_some(TILE));
-                    if let Some(c) = color {
+                    if let Some(c) = f(x, y) {
                         r += c[0] as f32;
                         g += c[1] as f32;
                         b += c[2] as f32;
@@ -96,9 +147,19 @@ pub fn rgba(size: u32, tile: bool) -> Vec<u8> {
     out
 }
 
+/// Logo do app (P branco no círculo azul) em RGBA.
+pub fn rgba(size: u32) -> Vec<u8> {
+    render(size, badge)
+}
+
+/// Ícone dos arquivos .pnm em RGBA.
+pub fn document_rgba(size: u32) -> Vec<u8> {
+    render(size, document)
+}
+
 /// Ícone da janela (barra de tarefas e Alt+Tab).
 pub fn window_icon() -> eframe::egui::IconData {
-    eframe::egui::IconData { rgba: rgba(128, true), width: 128, height: 128 }
+    eframe::egui::IconData { rgba: rgba(128), width: 128, height: 128 }
 }
 
 #[cfg(test)]
@@ -115,8 +176,14 @@ mod tests {
         assert_eq!(at(170.0, 210.0), Some(FOLD)); // dobra de baixo
         assert_eq!(at(115.0, 80.0), None); // chanfro
         assert_eq!(at(320.0, 164.0), Some(BLUE)); // barriga
-        let img = rgba(32, true);
+        let img = rgba(32);
         assert_eq!(img.len(), 32 * 32 * 4);
-        assert_eq!(img[3], 0); // canto do quadrado arredondado fica transparente
+        assert_eq!(img[3], 0); // fora do círculo fica transparente
+        assert_eq!(badge(50.0, 3.0), Some(BLUE)); // borda do círculo
+        assert_eq!(badge(4.0, 4.0), None);
+        assert_eq!(document(97.0, 18.0), None); // canto dobrado
+        assert_eq!(document(80.0, 30.0), Some(FOLD)); // aba
+        assert_eq!(document(5.0, 80.0), Some(BLUE)); // folha
+        assert_eq!(document(69.0 + 9.0, 49.0), Some(WHITE)); // anel do manômetro
     }
 }
