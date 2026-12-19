@@ -4,6 +4,7 @@ use eframe::egui;
 use std::path::PathBuf;
 
 fn main() {
+    pneumacad::splash::mark_launch();
     pneumacad::logs::setup();
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     // `pneumacad mcp`: servidor MCP por stdin/stdout, sem janela.

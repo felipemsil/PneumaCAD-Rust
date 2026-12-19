@@ -317,7 +317,10 @@ fn short_folder(path: &Path) -> String {
 }
 
 struct SplashState {
-    start: std::time::Instant,
+    /// Começa a contar no primeiro quadro pintado, não na criação do app: no Windows a janela
+    /// só aparece depois desse quadro, e uma partida lenta (driver de vídeo, antivírus) comia
+    /// o tempo todo da abertura, que então pulava direto para a janela grande.
+    start: Option<std::time::Instant>,
     logo: egui::TextureHandle,
 }
 
@@ -395,7 +398,7 @@ impl PneumaApp {
             last_update_check,
             edit_before: None,
             startup_file: args.into_iter().find(|p| p.is_file()),
-            splash: Some(SplashState { start: std::time::Instant::now(), logo: splash::logo_texture(&cc.egui_ctx) }),
+            splash: Some(SplashState { start: None, logo: splash::logo_texture(&cc.egui_ctx) }),
         };
         if let Some(Ok(m)) = update_result {
             app.set_message(m);
@@ -406,8 +409,16 @@ impl PneumaApp {
     /// Mostra a tela de carregamento; no fim abre o arquivo pedido e passa a janela para o modo normal.
     fn splash_screen(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        let Some(state) = &self.splash else { return };
-        let progress = state.start.elapsed().as_secs_f32() / splash::MIN_SECONDS;
+        let Some(state) = &mut self.splash else { return };
+        let start = *state.start.get_or_insert_with(|| {
+            if let Some(ms) = splash::since_launch_ms() {
+                log::info!(target: "pneumacad", "Tela de carregamento à vista {ms} ms depois de abrir o programa");
+            }
+            std::time::Instant::now()
+        });
+        let state = &*state;
+        let elapsed = start.elapsed().as_secs_f32();
+        let progress = elapsed / splash::MIN_SECONDS;
         let step = match (&self.startup_file, splash::step_name(progress.min(1.0))) {
             (Some(p), last) if last == splash::STEPS[splash::STEPS.len() - 1] => {
                 format!("Abrindo {}", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
@@ -415,7 +426,8 @@ impl PneumaApp {
             (None, last) if last == splash::STEPS[splash::STEPS.len() - 1] => "Pronto".to_owned(),
             (_, name) => name.to_owned(),
         };
-        let skip = ctx.input(|i| i.pointer.any_click() || i.key_pressed(egui::Key::Escape));
+        // Um clique ou Esc pula, mas só depois de a janela ter aparecido de fato.
+        let skip = elapsed > 0.3 && ctx.input(|i| i.pointer.any_click() || i.key_pressed(egui::Key::Escape));
         egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| {
             let rect = ui.max_rect();
             splash::paint(ui.painter(), rect, progress, &step, &state.logo);

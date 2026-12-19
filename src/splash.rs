@@ -24,6 +24,18 @@ const C_BRANCH: Color32 = theme::hex(0xeec463);
 /// Etapas mostradas conforme o progresso avança (a última pode virar "Abrindo <arquivo>").
 pub const STEPS: [&str; 5] = ["Iniciando", "Preparando os símbolos ISO 1219", "Lendo preferências", "Preparando a área de desenho", "Abrindo o projeto"];
 
+static LAUNCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// Marca o instante em que o processo começou (chamado no `main`, antes de abrir a janela).
+pub fn mark_launch() {
+    let _ = LAUNCH.set(std::time::Instant::now());
+}
+
+/// Milissegundos desde `mark_launch`, para o registro de quanto a janela levou para aparecer.
+pub fn since_launch_ms() -> Option<u128> {
+    LAUNCH.get().map(|t| t.elapsed().as_millis())
+}
+
 pub fn step_name(progress: f32) -> &'static str {
     STEPS[((progress * STEPS.len() as f32) as usize).min(STEPS.len() - 1)]
 }
