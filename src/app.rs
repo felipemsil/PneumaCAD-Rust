@@ -64,6 +64,16 @@ enum Group {
 }
 
 impl Group {
+    fn glyph(self) -> Glyph {
+        match self {
+            Group::Draw => Glyph::Line,
+            Group::Modify => Glyph::Move,
+            Group::Network => Glyph::Pipe,
+            Group::Annotate => Glyph::Text,
+            Group::Tools => Glyph::Measure,
+            Group::View => Glyph::Fit,
+        }
+    }
     const ALL: [Group; 6] = [Group::Draw, Group::Modify, Group::Network, Group::Annotate, Group::Tools, Group::View];
     fn name(self) -> &'static str {
         match self {
@@ -227,6 +237,8 @@ pub struct PneumaApp {
     page: Page,
     doc: Option<Doc>,
     group: Group,
+    /// Opção da faixa de ferramentas em teste (PNEUMACAD_FAIXA=1..4; 0 é a atual).
+    faixa: u8,
     tool: Tool,
     command: String,
     cmd_history: Vec<String>,
@@ -358,6 +370,7 @@ impl PneumaApp {
             page: Page::Start,
             doc: None,
             group: Group::Draw,
+            faixa: std::env::var("PNEUMACAD_FAIXA").ok().and_then(|t| t.parse().ok()).unwrap_or(0),
             tool: Tool::Select,
             command: String::new(),
             cmd_history: vec![],
@@ -2149,6 +2162,9 @@ impl PneumaApp {
     /// aberta (o nome aparece ao passar o mouse). Valores da ferramenta ativa e os quadros de estilo,
     /// matriz e camadas ficam à direita.
     fn strip(&mut self, ui: &mut egui::Ui) {
+        if self.faixa != 0 {
+            return self.strip_variant(ui);
+        }
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.add_space(6.0);
@@ -2198,6 +2214,41 @@ impl PneumaApp {
         });
     }
 
+    /// Faixa das opções 1 a 3, sem as categorias em texto à esquerda.
+    fn strip_variant(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.add_space(8.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.add_space(6.0);
+                self.strip_menus(ui);
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    egui::ScrollArea::horizontal()
+                        .id_salt("faixa_icones_opcao")
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                        .show(ui, |ui| {
+                            ui.horizontal_centered(|ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                match self.faixa {
+                                    1 => self.strip_all(ui),
+                                    2 => {
+                                        self.strip_tool(ui, "Selecionar", Tool::Select, "V");
+                                        strip_separator(ui);
+                                        for g in Group::ALL {
+                                            self.group_menu(ui, g, false);
+                                        }
+                                        self.strip_params(ui);
+                                    }
+                                    _ => self.strip_essentials(ui),
+                                }
+                            });
+                        });
+                });
+            });
+        });
+    }
+
     fn strip_tool(&mut self, ui: &mut egui::Ui, label: &str, tool: Tool, key: &str) {
         let art = match tool {
             Tool::Insert(kind) => Art::Symbol(kind),
@@ -2229,7 +2280,13 @@ impl PneumaApp {
     fn strip_tools(&mut self, ui: &mut egui::Ui) {
         self.strip_tool(ui, "Selecionar", Tool::Select, "V");
         strip_separator(ui);
-        match self.group {
+        self.strip_group(ui, self.group, false);
+        self.strip_params(ui);
+    }
+
+    /// Ícones de um grupo. Com `all`, os grupos aparecem juntos e as repetições saem.
+    fn strip_group(&mut self, ui: &mut egui::Ui, g: Group, all: bool) {
+        match g {
             Group::Draw => {
                 self.strip_tools_of(
                     ui,
@@ -2244,8 +2301,10 @@ impl PneumaApp {
                 );
                 strip_separator(ui);
                 self.strip_tools_of(ui, &[("Parede", Tool::Wall, "W"), ("Ambiente", Tool::Room, "B")]);
-                strip_separator(ui);
-                self.strip_tools_of(ui, &[("Tronco", Tool::Pipe, "L"), ("Ramal", Tool::Branch, "R")]);
+                if !all {
+                    strip_separator(ui);
+                    self.strip_tools_of(ui, &[("Tronco", Tool::Pipe, "L"), ("Ramal", Tool::Branch, "R")]);
+                }
             }
             Group::Modify => {
                 self.strip_tools_of(
@@ -2332,7 +2391,11 @@ impl PneumaApp {
                 }
             }
             Group::Annotate => {
-                self.strip_tools_of(ui, &[("Texto", Tool::Text, "T"), ("Cota", Tool::Dimension, "D"), ("Linha auxiliar", Tool::Line, "")]);
+                if all {
+                    self.strip_tools_of(ui, &[("Texto", Tool::Text, "T"), ("Cota", Tool::Dimension, "D")]);
+                } else {
+                    self.strip_tools_of(ui, &[("Texto", Tool::Text, "T"), ("Cota", Tool::Dimension, "D"), ("Linha auxiliar", Tool::Line, "")]);
+                }
             }
             Group::Tools => {
                 self.strip_tool(ui, "Medir", Tool::Measure, "Ctrl+M");
@@ -2407,7 +2470,120 @@ impl PneumaApp {
                 }
             }
         }
+    }
+
+    /// Botão de um grupo com a setinha; o clique abre os ícones do grupo num quadro.
+    fn group_menu(&mut self, ui: &mut egui::Ui, g: Group, up: bool) {
+        let r = ui.add(GroupButton { glyph: g.glyph(), active: self.group == g });
+        let r = r.on_hover_text(g.name());
+        let mut popup = egui::Popup::menu(&r);
+        if up {
+            popup = popup.align(egui::RectAlign::TOP_START);
+        }
+        popup.show(|ui| {
+            ui.label(RichText::new(g.name()).size(11.5).color(theme::TEXT_MUTED));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                let before = self.tool;
+                self.strip_group(ui, g, false);
+                if self.tool != before {
+                    self.group = g;
+                    ui.close();
+                }
+            });
+        });
+    }
+
+    /// Opção 1 da faixa: todos os grupos lado a lado, com o nome pequeno em cima.
+    fn strip_all(&mut self, ui: &mut egui::Ui) {
+        self.strip_tool(ui, "Selecionar", Tool::Select, "V");
+        for g in [Group::Draw, Group::Modify, Group::Network, Group::Annotate] {
+            strip_separator(ui);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(RichText::new(g.name().to_uppercase()).size(9.5).color(theme::TEXT_MUTED));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    self.strip_group(ui, g, true);
+                });
+            });
+        }
+        strip_separator(ui);
+        self.strip_tool(ui, "Medir", Tool::Measure, "Ctrl+M");
         self.strip_params(ui);
+    }
+
+    /// Opção 3 da faixa: as ferramentas mais usadas sempre à vista e "Todas" para o resto.
+    fn strip_essentials(&mut self, ui: &mut egui::Ui) {
+        self.strip_tool(ui, "Selecionar", Tool::Select, "V");
+        strip_separator(ui);
+        self.strip_tools_of(ui, &[("Linha", Tool::Line, ""), ("Polilinha", Tool::Polyline, "PL"), ("Retângulo", Tool::Rect, "RECT"), ("Círculo", Tool::Circle, "CI")]);
+        strip_separator(ui);
+        self.strip_tools_of(ui, &[("Parede", Tool::Wall, "W"), ("Tronco", Tool::Pipe, "L"), ("Ramal", Tool::Branch, "R"), ("Válvula", Tool::Insert("valve"), ""), ("Consumo", Tool::Insert("consumer"), "")]);
+        strip_separator(ui);
+        self.strip_tools_of(ui, &[("Mover", Tool::Move, "M"), ("Copiar", Tool::Copy, "CO"), ("Girar", Tool::Rotate, "RO"), ("Aparar", Tool::Trim, "TR")]);
+        strip_separator(ui);
+        self.strip_tools_of(ui, &[("Texto", Tool::Text, "T"), ("Cota", Tool::Dimension, "D")]);
+        strip_separator(ui);
+        let r = ui.add(egui::Button::new(RichText::new("Todas as ferramentas").size(12.5).color(theme::TEXT_MUTED)).frame(false));
+        egui::Popup::menu(&r).show(|ui| {
+            ui.set_min_width(560.0);
+            for g in [Group::Draw, Group::Modify, Group::Network, Group::Annotate, Group::Tools] {
+                ui.label(RichText::new(g.name()).size(11.5).color(theme::TEXT_MUTED));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    let before = self.tool;
+                    self.strip_group(ui, g, true);
+                    if self.tool != before {
+                        ui.close();
+                    }
+                });
+                ui.add_space(4.0);
+            }
+        });
+        self.strip_params(ui);
+    }
+
+    /// Opção 4: sem faixa; uma doca flutua embaixo do desenho com os grupos em menus.
+    fn tool_dock(&mut self, ctx: &egui::Context) {
+        let Some(canvas) = self.doc.as_ref().map(|d| d.canvas) else { return };
+        if canvas.width() < 10.0 {
+            return;
+        }
+        egui::Area::new(egui::Id::unique("doca_ferramentas"))
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(pos2(canvas.center().x, canvas.bottom() - 14.0))
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(theme::RIBBON)
+                    .stroke(Stroke::new(1.0, theme::EDGE))
+                    .corner_radius(CornerRadius::same(12))
+                    .shadow(egui::Shadow { offset: [0, 6], blur: 20, spread: 0, color: Color32::from_black_alpha(100) })
+                    .inner_margin(Margin::symmetric(8, 4))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            self.strip_tool(ui, "Selecionar", Tool::Select, "V");
+                            strip_separator(ui);
+                            for g in Group::ALL {
+                                self.group_menu(ui, g, true);
+                            }
+                            self.strip_params(ui);
+                            strip_separator(ui);
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            let title = |t: &str| RichText::new(t).size(12.5).color(theme::TEXT_MUTED);
+                            ui.menu_button(title("Estilo"), |ui| {
+                                ui.set_min_width(240.0);
+                                self.style_controls(ui);
+                            });
+                            ui.menu_button(title("Camadas"), |ui| {
+                                ui.set_min_width(240.0);
+                                self.layers(ui);
+                            });
+                        });
+                    });
+            });
     }
 
     /// Valores da ferramenta ativa, logo depois dos ícones.
@@ -3822,10 +3998,12 @@ impl eframe::App for PneumaApp {
                 .exact_size(26.0)
                 .frame(egui::Frame::new().fill(theme::STATUS_BAR).inner_margin(Margin::symmetric(10, 2)))
                 .show(ui, |ui| self.status_bar(ui));
-            egui::Panel::top("faixa")
-                .exact_size(42.0)
-                .frame(egui::Frame::new().fill(theme::DRAWER).stroke(Stroke::new(1.0, theme::RIBBON_LINE)))
-                .show(ui, |ui| self.strip(ui));
+            if self.faixa != 4 {
+                egui::Panel::top("faixa")
+                    .exact_size(if self.faixa == 1 { 54.0 } else { 42.0 })
+                    .frame(egui::Frame::new().fill(theme::DRAWER).stroke(Stroke::new(1.0, theme::RIBBON_LINE)))
+                    .show(ui, |ui| self.strip(ui));
+            }
             let has_selection = self.doc.as_ref().is_some_and(|d| !d.selected.is_empty());
             if self.props_open && has_selection {
                 egui::Panel::right("propriedades")
@@ -3850,6 +4028,9 @@ impl eframe::App for PneumaApp {
         self.dxf_window(&ctx);
         self.crash_window(&ctx);
         self.toasts_ui(&ctx);
+        if self.faixa == 4 && self.page == Page::Drawing {
+            self.tool_dock(&ctx);
+        }
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -3891,6 +4072,32 @@ fn pick_at(d: &Doc, p: Point, filter: impl Fn(&Element) -> bool) -> Option<Strin
         }
     }
     best.map(|(_, id)| id.to_string())
+}
+
+/// Botão de grupo da faixa: o ícone do grupo e uma setinha embaixo à direita.
+struct GroupButton {
+    glyph: Glyph,
+    active: bool,
+}
+
+impl egui::Widget for GroupButton {
+    fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        let (rect, resp) = ui.allocate_exact_size(vec2(44.0, 34.0), Sense::click());
+        let p = ui.painter();
+        if self.active {
+            p.rect_filled(rect, 6.0, theme::HOVER);
+        } else if resp.hovered() {
+            p.rect_filled(rect, 6.0, theme::HOVER);
+        }
+        let ink = if self.active { theme::ACCENT } else if resp.hovered() { theme::TEXT } else { hex_mix(theme::TEXT, theme::TEXT_MUTED) };
+        let icon = Rect::from_center_size(rect.center() - vec2(5.0, 0.0), vec2(28.0, 28.0));
+        paint_art(p, icon, Art::Glyph(self.glyph), ink, theme::DRAWER);
+        let c = pos2(rect.right() - 8.0, rect.center().y + 2.0);
+        let s = Stroke::new(1.3, theme::TEXT_MUTED);
+        p.line_segment([c + vec2(-3.0, -1.5), c + vec2(0.0, 1.5)], s);
+        p.line_segment([c + vec2(0.0, 1.5), c + vec2(3.0, -1.5)], s);
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    }
 }
 
 /// Botão da casinha: leva à tela de início; fica azul quando ela está aberta.
