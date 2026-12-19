@@ -226,7 +226,6 @@ struct DrawStyle {
 pub struct PneumaApp {
     page: Page,
     doc: Option<Doc>,
-    group: Group,
     tool: Tool,
     command: String,
     cmd_history: Vec<String>,
@@ -357,7 +356,6 @@ impl PneumaApp {
         let mut app = PneumaApp {
             page: Page::Start,
             doc: None,
-            group: Group::Draw,
             tool: Tool::Select,
             command: String::new(),
             cmd_history: vec![],
@@ -2145,40 +2143,13 @@ impl PneumaApp {
         }
     }
 
-    /// Faixa de ferramentas no topo: categorias em texto à esquerda e, ao lado, só os ícones da categoria
-    /// aberta (o nome aparece ao passar o mouse). Valores da ferramenta ativa e os quadros de estilo,
-    /// matriz e camadas ficam à direita.
+    /// Faixa de ferramentas no topo, sem categorias: as ferramentas mais usadas sempre à vista e
+    /// "Todas as ferramentas" abre um quadro com todos os grupos. Os valores da ferramenta ativa vêm
+    /// logo depois dos ícones; Estilo e Camadas ficam à direita.
     fn strip(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            ui.add_space(6.0);
-            for g in Group::ALL {
-                let active = self.group == g;
-                let font = FontId::proportional(13.0);
-                let galley = ui.painter().layout_no_wrap(g.name().to_string(), font, theme::TEXT);
-                let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 20.0, 34.0), Sense::click());
-                let color = if active {
-                    theme::TEXT
-                } else if resp.hovered() {
-                    theme::TEXT
-                } else {
-                    theme::TEXT_MUTED
-                };
-                let pos = rect.center() - galley.size() / 2.0 - vec2(0.0, 1.0);
-                ui.painter().galley_with_override_text_color(pos, galley.clone(), color);
-                if active {
-                    let w = galley.size().x;
-                    ui.painter().rect_filled(
-                        Rect::from_center_size(egui::pos2(rect.center().x, rect.max.y - 2.0), vec2(w, 3.0)),
-                        1.5,
-                        theme::ACCENT,
-                    );
-                }
-                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    self.group = g;
-                }
-            }
-            strip_separator(ui);
+            ui.add_space(8.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 ui.add_space(6.0);
@@ -2190,7 +2161,7 @@ impl PneumaApp {
                         .show(ui, |ui| {
                             ui.horizontal_centered(|ui| {
                                 ui.spacing_mut().item_spacing.x = 2.0;
-                                self.strip_tools(ui);
+                                self.strip_essentials(ui);
                             });
                         });
                 });
@@ -2226,10 +2197,9 @@ impl PneumaApp {
         hit
     }
 
-    fn strip_tools(&mut self, ui: &mut egui::Ui) {
-        self.strip_tool(ui, "Selecionar", Tool::Select, "V");
-        strip_separator(ui);
-        match self.group {
+    /// Ícones de um grupo. Com `all`, os grupos aparecem juntos e as repetições saem.
+    fn strip_group(&mut self, ui: &mut egui::Ui, g: Group, all: bool) {
+        match g {
             Group::Draw => {
                 self.strip_tools_of(
                     ui,
@@ -2244,8 +2214,10 @@ impl PneumaApp {
                 );
                 strip_separator(ui);
                 self.strip_tools_of(ui, &[("Parede", Tool::Wall, "W"), ("Ambiente", Tool::Room, "B")]);
-                strip_separator(ui);
-                self.strip_tools_of(ui, &[("Tronco", Tool::Pipe, "L"), ("Ramal", Tool::Branch, "R")]);
+                if !all {
+                    strip_separator(ui);
+                    self.strip_tools_of(ui, &[("Tronco", Tool::Pipe, "L"), ("Ramal", Tool::Branch, "R")]);
+                }
             }
             Group::Modify => {
                 self.strip_tools_of(
@@ -2332,7 +2304,11 @@ impl PneumaApp {
                 }
             }
             Group::Annotate => {
-                self.strip_tools_of(ui, &[("Texto", Tool::Text, "T"), ("Cota", Tool::Dimension, "D"), ("Linha auxiliar", Tool::Line, "")]);
+                if all {
+                    self.strip_tools_of(ui, &[("Texto", Tool::Text, "T"), ("Cota", Tool::Dimension, "D")]);
+                } else {
+                    self.strip_tools_of(ui, &[("Texto", Tool::Text, "T"), ("Cota", Tool::Dimension, "D"), ("Linha auxiliar", Tool::Line, "")]);
+                }
             }
             Group::Tools => {
                 self.strip_tool(ui, "Medir", Tool::Measure, "Ctrl+M");
@@ -2407,6 +2383,36 @@ impl PneumaApp {
                 }
             }
         }
+    }
+
+    /// As ferramentas mais usadas sempre à vista e "Todas as ferramentas" para o resto.
+    fn strip_essentials(&mut self, ui: &mut egui::Ui) {
+        self.strip_tool(ui, "Selecionar", Tool::Select, "V");
+        strip_separator(ui);
+        self.strip_tools_of(ui, &[("Linha", Tool::Line, ""), ("Polilinha", Tool::Polyline, "PL"), ("Retângulo", Tool::Rect, "RECT"), ("Círculo", Tool::Circle, "CI")]);
+        strip_separator(ui);
+        self.strip_tools_of(ui, &[("Parede", Tool::Wall, "W"), ("Tronco", Tool::Pipe, "L"), ("Ramal", Tool::Branch, "R"), ("Válvula", Tool::Insert("valve"), ""), ("Consumo", Tool::Insert("consumer"), "")]);
+        strip_separator(ui);
+        self.strip_tools_of(ui, &[("Mover", Tool::Move, "M"), ("Copiar", Tool::Copy, "CO"), ("Girar", Tool::Rotate, "RO"), ("Aparar", Tool::Trim, "TR")]);
+        strip_separator(ui);
+        self.strip_tools_of(ui, &[("Texto", Tool::Text, "T"), ("Cota", Tool::Dimension, "D")]);
+        strip_separator(ui);
+        let r = ui.add(egui::Button::new(RichText::new("Todas as ferramentas").size(12.5).color(theme::TEXT_MUTED)).frame(false));
+        egui::Popup::menu(&r).show(|ui| {
+            ui.set_min_width(560.0);
+            for g in Group::ALL {
+                ui.label(RichText::new(g.name()).size(11.5).color(theme::TEXT_MUTED));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    let before = self.tool;
+                    self.strip_group(ui, g, true);
+                    if self.tool != before {
+                        ui.close();
+                    }
+                });
+                ui.add_space(4.0);
+            }
+        });
         self.strip_params(ui);
     }
 
@@ -2458,7 +2464,8 @@ impl PneumaApp {
             ui.set_min_width(240.0);
             self.style_controls(ui);
         });
-        if self.group == Group::Modify {
+        // Matriz retangular: aparece quando há algo selecionado para repetir.
+        if self.doc.as_ref().is_some_and(|d| !d.selected.is_empty()) {
             ui.menu_button(title("Matriz"), |ui| {
                 ui.set_min_width(240.0);
                 ui.label(RichText::new("Matriz retangular da seleção").color(theme::TEXT_MUTED));
