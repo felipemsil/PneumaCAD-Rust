@@ -126,6 +126,8 @@ pub enum Action {
     BendsAll,
     ElbowsAll,
     Explode,
+    /// Alterna entre a planta e a vista isométrica da rede.
+    Isometric,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -293,6 +295,9 @@ const ACTION_NAMES: &[(&str, Action)] = &[
     ("explodir", Action::Explode),
     ("x", Action::Explode),
     ("explode", Action::Explode),
+    ("iso", Action::Isometric),
+    ("isometrica", Action::Isometric),
+    ("isometrico", Action::Isometric),
 ];
 
 pub fn tool_by_name(word: &str) -> Option<Tool> {
@@ -526,6 +531,7 @@ mod tests {
         assert_eq!(parse("espelhar 0,0 0,5"), Command::Full { tool: Tool::Mirror, numbers: vec![0.0, 0.0, 0.0, 5.0], text: String::new() });
         assert_eq!(parse("deslocar 0,5"), Command::Full { tool: Tool::Offset, numbers: vec![0.5], text: String::new() });
         assert_eq!(parse("x"), Command::Action(Action::Explode));
+        assert_eq!(parse("Isométrica"), Command::Action(Action::Isometric));
         assert_eq!(parse("_.ERASE"), Command::Action(Action::Erase));
         assert!(suggestions("tronko").contains(&"tronco"));
         assert!(complete("cir").contains(&"circulo"));

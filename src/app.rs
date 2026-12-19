@@ -5,7 +5,7 @@ use crate::geom::{self, Grip, SnapMode};
 use crate::history::History;
 use crate::model::{self, Element, Point, Project};
 use crate::render::{self, NetCache, Scene, View};
-use crate::{dxf, edit_ops, elements, engineering, fmt, logs, splash, symbols, theme, update};
+use crate::{dxf, edit_ops, elements, engineering, fmt, isometric, logs, splash, symbols, theme, update};
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, Key, KeyboardShortcut, Layout, Margin, Modifiers, Pos2, Rect, RichText,
     Sense, Shape, Stroke, TextEdit, Vec2, pos2, vec2,
@@ -232,6 +232,10 @@ pub struct PneumaApp {
     cmd_pos: Option<usize>,
     last_command: String,
     focus_command: bool,
+    /// Vista isométrica da rede no lugar da planta (só leitura).
+    iso: bool,
+    iso_view: IsoView,
+    iso_cache: Option<((u64, usize), isometric::Scene)>,
     message: String,
     grid_visible: bool,
     ortho: bool,
@@ -316,6 +320,19 @@ fn short_folder(path: &Path) -> String {
     parts[n.saturating_sub(2)..].iter().map(|s| s.as_str()).collect::<Vec<_>>().join(sep)
 }
 
+/// Aproximação e deslocamento da vista isométrica, por cima do enquadramento automático.
+#[derive(Clone, Copy)]
+struct IsoView {
+    zoom: f32,
+    pan: Vec2,
+}
+
+impl Default for IsoView {
+    fn default() -> Self {
+        IsoView { zoom: 1.0, pan: Vec2::ZERO }
+    }
+}
+
 struct SplashState {
     /// Começa a contar no primeiro quadro pintado, não na criação do app: no Windows a janela
     /// só aparece depois desse quadro, e uma partida lenta (driver de vídeo, antivírus) comia
@@ -365,6 +382,9 @@ impl PneumaApp {
             cmd_pos: None,
             last_command: String::new(),
             focus_command: false,
+            iso: false,
+            iso_view: IsoView::default(),
+            iso_cache: None,
             message: "Pronto.".into(),
             grid_visible: true,
             ortho: true,
@@ -747,6 +767,10 @@ impl PneumaApp {
     // ------------------------------------------------------------------ ferramentas
 
     fn set_tool(&mut self, tool: Tool) {
+        // Escolher uma ferramenta volta para a planta, onde ela funciona.
+        if self.iso && tool != Tool::Select {
+            self.set_isometric(false);
+        }
         self.tool = tool;
         if let Some(d) = self.doc.as_mut() {
             d.reset_tool_state();
@@ -1770,6 +1794,7 @@ impl PneumaApp {
             Action::Cancel => self.cancel(),
             Action::Help => self.help_open = true,
             Action::Explode => self.explode_selection(),
+            Action::Isometric => self.set_isometric(!self.iso),
             Action::BendsAll => self.set_all_fittings(geom::BEND),
             Action::ElbowsAll => self.set_all_fittings(geom::ELBOW),
         }
@@ -2468,6 +2493,18 @@ impl PneumaApp {
     /// Quadros que abrem da direita da faixa (estão em ordem inversa por causa do layout da direita).
     fn strip_menus(&mut self, ui: &mut egui::Ui) {
         let title = |t: &str| RichText::new(t).size(12.5).color(theme::TEXT_MUTED);
+        // Planta | Isométrica (em ordem inversa por causa do layout da direita).
+        for (label, iso, tip) in [
+            ("Isométrica", true, "Vista isométrica da rede, com a planta embaixo (ISO)"),
+            ("Planta", false, "Voltar à planta para desenhar"),
+        ] {
+            let on = self.iso == iso;
+            let text = RichText::new(label).size(12.5).color(if on { theme::ACCENT } else { theme::TEXT_MUTED });
+            if ui.add(egui::Button::new(text).frame(false)).on_hover_text(tip).clicked() && !on {
+                self.set_isometric(iso);
+            }
+        }
+        strip_separator(ui);
         ui.menu_button(title("Camadas"), |ui| {
             ui.set_min_width(240.0);
             self.layers(ui);
@@ -2871,6 +2908,142 @@ impl PneumaApp {
             }
         }
         None
+    }
+
+    fn set_isometric(&mut self, on: bool) {
+        self.iso = on && self.doc.is_some();
+        if self.iso {
+            self.iso_view = IsoView::default();
+            if let Some(d) = self.doc.as_mut() {
+                d.reset_tool_state();
+            }
+            self.tool = Tool::Select;
+            self.set_message("Vista isométrica: roda do mouse aproxima, arrastar move, dois cliques enquadra. Planta volta a desenhar.");
+        } else {
+            self.set_message("Planta.");
+        }
+    }
+
+    /// Vista isométrica: a planta embaixo, em traço discreto, e a rede inteira por cima com os símbolos.
+    fn iso_canvas(&mut self, ui: &mut egui::Ui) {
+        let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        let painter = ui.painter_at(rect);
+        let Some(d) = self.doc.as_ref() else { return };
+        let key = (d.rev, d.project.elements.len());
+        if self.iso_cache.as_ref().is_none_or(|(k, _)| *k != key) {
+            self.iso_cache = Some((key, isometric::build_scene(&d.project)));
+        }
+        let scene = &self.iso_cache.as_ref().unwrap().1;
+        let Some(b) = scene.bounds() else {
+            painter.text(rect.center(), egui::Align2::CENTER_CENTER, "Desenhe o tronco para ver a vista isométrica.", FontId::proportional(14.0), theme::TEXT_MUTED);
+            return;
+        };
+        // Enquadramento: cabe na área com margem; roda do mouse e arrastar ajustam por cima disso.
+        let (bw, bh) = ((b[2] - b[0]).max(1e-6) as f32, (b[3] - b[1]).max(1e-6) as f32);
+        let base = ((rect.width() - 120.0) / bw).min((rect.height() - 120.0) / bh).max(0.01);
+        let ctx = ui.ctx().clone();
+        let (wheel, pinch) = ctx.input(|i| {
+            let wheel: f32 = i
+                .events
+                .iter()
+                .filter_map(|e| if let egui::Event::MouseWheel { delta, .. } = e { Some(delta.y) } else { None })
+                .sum();
+            (wheel, i.zoom_delta())
+        });
+        let center = rect.center() + self.iso_view.pan;
+        let mid = vec2((b[0] + b[2]) as f32 / 2.0, (b[1] + b[3]) as f32 / 2.0);
+        // Mesmo passo da planta: 15% por clique da roda.
+        let factor = if wheel > 0.0 { 1.15 } else if wheel < 0.0 { 1.0 / 1.15 } else { pinch };
+        if factor != 1.0 && resp.hovered() {
+            if let Some(p) = resp.hover_pos() {
+                let old = base * self.iso_view.zoom;
+                let zoom = (self.iso_view.zoom * factor).clamp(0.2, 40.0);
+                let new = base * zoom;
+                // O ponto sob o cursor fica no lugar.
+                let world = (p - center) / old;
+                self.iso_view.pan = p - rect.center() - world * new;
+                self.iso_view.zoom = zoom;
+            }
+        }
+        if resp.dragged() {
+            self.iso_view.pan += resp.drag_delta();
+        }
+        if resp.double_clicked() {
+            self.iso_view = IsoView::default();
+        }
+        let s = base * self.iso_view.zoom;
+        let center = rect.center() + self.iso_view.pan;
+        let to = |v: isometric::V| center + (vec2(v[0] as f32, v[1] as f32) - mid) * s;
+
+        let mut out: Vec<Shape> = vec![Shape::rect_filled(rect, 0.0, theme::BACKGROUND)];
+        let main = theme::layer_color("main");
+        let branch = theme::layer_color("branch");
+        let floor = theme::WALL_SOLID.gamma_multiply(0.75);
+        let style = |role: isometric::Role| -> (Color32, f32, Option<&'static [f32]>) {
+            use isometric::Role::*;
+            match role {
+                Floor => (floor, 1.0, Some(&[7.0, 5.0])),
+                Pad => (floor, 1.0, Some(&[4.0, 3.0])),
+                Support => (floor, 1.0, None),
+                Ground | Main => (main, 2.4, None),
+                Branch => (branch, 1.7, None),
+                Feed => (branch, 1.3, None),
+            }
+        };
+        let order = [
+            isometric::Role::Floor,
+            isometric::Role::Pad,
+            isometric::Role::Support,
+            isometric::Role::Ground,
+        ];
+        let draw_role = |out: &mut Vec<Shape>, role: isometric::Role| {
+            let (color, width, dash) = style(role);
+            for (pts, r) in &scene.lines {
+                if *r == role {
+                    let p: Vec<Pos2> = pts.iter().map(|&q| to(q)).collect();
+                    render::stroke_path(out, &p, color, width, dash);
+                }
+            }
+        };
+        for role in order {
+            draw_role(&mut out, role);
+        }
+        let sym_color = theme::layer_color("equipment");
+        for sy in scene.symbols.iter().filter(|s| s.ground) {
+            render::symbol_scaled(&mut out, &sy.kind, to(sy.at), sym_color, sy.angle, false, 1.2, theme::BACKGROUND, 0.75);
+        }
+        for role in [isometric::Role::Main, isometric::Role::Branch, isometric::Role::Feed] {
+            draw_role(&mut out, role);
+        }
+        for &e in &scene.elbows {
+            out.push(Shape::circle_filled(to(e), 3.2, main));
+        }
+        for &dot in &scene.dots {
+            out.push(Shape::circle_filled(to(dot), 2.6, main));
+        }
+        for sy in scene.symbols.iter().filter(|s| !s.ground) {
+            render::symbol_scaled(&mut out, &sy.kind, to(sy.at), sym_color, sy.angle, false, 1.2, theme::BACKGROUND, 0.75);
+        }
+        painter.extend(out);
+        // DN ao longo das linhas e nome de cada ponto de uso.
+        for (at, angle, text, far) in &scene.tags {
+            let galley = painter.layout_no_wrap(text.clone(), FontId::proportional(11.0), theme::TEXT_MUTED);
+            let a = (*angle as f32).to_radians();
+            let (dir, normal) = (vec2(a.cos(), a.sin()), vec2(a.sin(), -a.cos()));
+            let gap = if *far { 17.0 } else { 4.0 };
+            let pos = to(*at) - dir * galley.size().x / 2.0 + normal * (galley.size().y + gap);
+            painter.add(egui::epaint::TextShape::new(pos, galley, theme::TEXT_MUTED).with_angle(a));
+        }
+        for (at, text) in &scene.texts {
+            painter.text(to(*at) + vec2(-12.0, 0.0), egui::Align2::RIGHT_CENTER, text, FontId::proportional(11.0), theme::TEXT_MUTED);
+        }
+        painter.text(
+            rect.left_top() + vec2(14.0, 12.0),
+            egui::Align2::LEFT_TOP,
+            "Vista isométrica · sem escala, alturas ampliadas",
+            FontId::proportional(12.0),
+            theme::TEXT_MUTED,
+        );
     }
 
     fn canvas(&mut self, ui: &mut egui::Ui) {
@@ -3855,7 +4028,7 @@ impl eframe::App for PneumaApp {
                         egui::ScrollArea::vertical().show(ui, |ui| self.properties(ui));
                     });
             }
-            egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BACKGROUND)).show(ui, |ui| self.canvas(ui));
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BACKGROUND)).show(ui, |ui| if self.iso { self.iso_canvas(ui) } else { self.canvas(ui) });
         } else {
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(theme::CHROME).inner_margin(Margin::symmetric(56, 32)))

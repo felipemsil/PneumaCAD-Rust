@@ -8,6 +8,7 @@ pub mod engineering;
 pub mod fmt;
 pub mod geom;
 pub mod history;
+pub mod isometric;
 pub mod logo;
 pub mod logs;
 pub mod mcp;
