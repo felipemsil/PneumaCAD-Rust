@@ -24,6 +24,27 @@ const C_BRANCH: Color32 = theme::hex(0xeec463);
 /// Etapas mostradas conforme o progresso avança (a última pode virar "Abrindo <arquivo>").
 pub const STEPS: [&str; 5] = ["Iniciando", "Preparando os símbolos ISO 1219", "Lendo preferências", "Preparando a área de desenho", "Abrindo o projeto"];
 
+/// Identificador da janela; o eframe guarda as preferências em uma pasta com este nome.
+pub const APP_ID: &str = "PneumaCAD.Rust";
+
+/// As primeiras versões em Rust (antes da 0.4) guardavam o tamanho da janela, maximizada. O
+/// eframe sempre lê esse valor ao abrir, mesmo sem salvar mais, e ele sobrevive a desinstalar:
+/// a abertura vinha na janela grande em vez dos 640 × 360. Apaga só essa chave, antes de abrir.
+pub fn forget_saved_window() {
+    let Some(file) = eframe::storage_dir(APP_ID).map(|d| d.join("app.ron")) else { return };
+    let Ok(text) = std::fs::read_to_string(&file) else { return };
+    let Ok(mut kv) = ron::from_str::<std::collections::HashMap<String, String>>(&text) else { return };
+    if kv.remove("window").is_none() {
+        return;
+    }
+    match ron::ser::to_string_pretty(&kv, Default::default()) {
+        Ok(out) if std::fs::write(&file, &out).is_ok() => {
+            log::info!(target: "pneumacad", "Tamanho de janela salvo por uma versão antiga apagado de {}", file.display())
+        }
+        _ => log::warn!(target: "pneumacad", "Não foi possível apagar o tamanho de janela salvo em {}", file.display()),
+    }
+}
+
 static LAUNCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
 /// Marca o instante em que o processo começou (chamado no `main`, antes de abrir a janela).

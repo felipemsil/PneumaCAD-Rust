@@ -15,10 +15,11 @@ fn main() {
     }
     // A janela abre pequena, sem bordas e centralizada com a tela de carregamento; depois o app
     // devolve as bordas e maximiza (ver `PneumaApp::splash_screen`).
+    pneumacad::splash::forget_saved_window();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("PneumaCAD")
-            .with_app_id("PneumaCAD.Rust")
+            .with_app_id(pneumacad::splash::APP_ID)
             .with_icon(pneumacad::logo::window_icon())
             .with_decorations(false)
             .with_resizable(false)

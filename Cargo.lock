@@ -1964,6 +1964,7 @@ dependencies = [
  "embed-resource",
  "log",
  "rfd",
+ "ron",
  "serde",
  "serde_json",
  "sha2",
