@@ -233,9 +233,6 @@ pub struct PneumaApp {
     cmd_pos: Option<usize>,
     last_command: String,
     focus_command: bool,
-    /// Opção da barra do topo em teste (PNEUMACAD_TOPO=1..4; 0 é a atual).
-    topo: u8,
-    palette_open: bool,
     message: String,
     grid_visible: bool,
     ortho: bool,
@@ -367,8 +364,6 @@ impl PneumaApp {
             cmd_pos: None,
             last_command: String::new(),
             focus_command: false,
-            topo: std::env::var("PNEUMACAD_TOPO").ok().and_then(|t| t.parse().ok()).unwrap_or(0),
-            palette_open: std::env::var("PNEUMACAD_PALETA").is_ok(),
             message: "Pronto.".into(),
             grid_visible: true,
             ortho: true,
@@ -1790,7 +1785,6 @@ impl PneumaApp {
         }
         if pressed(ctrl, Key::L) {
             self.focus_command = true;
-            self.palette_open |= self.topo == 4;
         }
         if self.page != Page::Drawing || self.doc.is_none() {
             return;
@@ -1938,37 +1932,12 @@ impl PneumaApp {
                     ui.close();
                 }
             });
-            match self.topo {
-                1 => self.top_variant_title(ui),
-                2 => self.top_variant_trail(ui),
-                3 | 4 => self.top_variant_title(ui),
-                _ => {
-                // Abas: Início e o documento aberto.
-                if tab(ui, "Início", self.page == Page::Start).clicked() {
-                    self.page = Page::Start;
-                }
-                if let Some(d) = &self.doc {
-                    let title = format!("{}{}", d.title(), if d.dirty { " •" } else { "" });
-                    if tab(ui, &title, self.page == Page::Drawing).clicked() {
-                        self.page = Page::Drawing;
-                    }
-                }
-                if ui.add(egui::Button::new(RichText::new("+").size(15.0)).frame(false)).on_hover_text("Novo projeto (Ctrl+N)").clicked() {
-                    self.request(&ctx, Pending::New);
-                }
-                }
-            }
-            let spot = match self.topo {
-                2 => CommandSpot::Right,
-                3 => CommandSpot::Hidden,
-                4 => CommandSpot::Palette,
-                _ => CommandSpot::Center,
-            };
-            self.header_right(ui, spot);
+            self.header_left(ui);
+            self.header_right(ui);
         });
     }
 
-    fn header_right(&mut self, ui: &mut egui::Ui, spot: CommandSpot) {
+    fn header_right(&mut self, ui: &mut egui::Ui) {
         // Direita: ajuda, desfazer e refazer; o comando fica centralizado no espaço que sobra.
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.menu_button(RichText::new("?").size(15.0), |ui| {
@@ -2015,30 +1984,16 @@ impl PneumaApp {
                 self.undo();
             }
             ui.add_space(8.0);
-            match spot {
-                CommandSpot::Center => {
-                    let width = (ui.available_width() - 40.0).clamp(200.0, 460.0);
-                    let pad = ((ui.available_width() - width) / 2.0).max(0.0);
-                    ui.add_space(pad);
-                    self.command_box(ui, width);
-                }
-                CommandSpot::Right => {
-                    let width = (ui.available_width() - 40.0).clamp(200.0, 340.0);
-                    self.command_box(ui, width);
-                }
-                CommandSpot::Palette => {
-                    if command_pill(ui).clicked() {
-                        self.palette_open = true;
-                        self.focus_command = true;
-                    }
-                }
-                CommandSpot::Hidden => {}
-            }
+            let width = (ui.available_width() - 40.0).clamp(200.0, 460.0);
+            let pad = ((ui.available_width() - width) / 2.0).max(0.0);
+            ui.add_space(pad);
+            self.command_box(ui, width);
         });
     }
 
-    /// Esquerda da barra (opções A, C e D): Início como ícone e o projeto aberto como título com menu.
-    fn top_variant_title(&mut self, ui: &mut egui::Ui) {
+    /// Esquerda da barra: logo, a casinha do Início e o nome do projeto aberto com o menu dele
+    /// (no lugar das abas, para não parecer um navegador).
+    fn header_left(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let logo = self
             .top_logo
@@ -2060,10 +2015,10 @@ impl PneumaApp {
             let dirty = d.dirty;
             let active = self.page == Page::Drawing;
             let r = ui.add(TitleChip { title: &title, dirty, active });
-            if r.clicked() {
+            if r.clicked() && !active {
                 self.page = Page::Drawing;
             }
-            self.file_menu(&r, &ctx);
+            self.file_menu(&r, &ctx, active);
         } else {
             ui.add_space(4.0);
             if ui.add(egui::Button::new(RichText::new("+ Novo projeto").size(12.5).color(theme::TEXT_MUTED)).frame(false)).clicked() {
@@ -2072,50 +2027,10 @@ impl PneumaApp {
         }
     }
 
-    /// Esquerda da barra (opção B): trilha Início › pasta › projeto.
-    fn top_variant_trail(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        let logo = self
-            .top_logo
-            .get_or_insert_with(|| {
-                let image = egui::ColorImage::from_rgba_unmultiplied([64, 64], &crate::logo::render(64, crate::logo::badge_small));
-                ctx.load_texture("logo-topo", image, egui::TextureOptions::LINEAR)
-            })
-            .clone();
-        ui.add_space(2.0);
-        ui.add(egui::Image::new(&logo).fit_to_exact_size(vec2(20.0, 20.0)));
-        ui.add_space(6.0);
-        let on_start = self.page == Page::Start;
-        let c = if on_start { theme::TEXT } else { theme::TEXT_MUTED };
-        if ui.add(egui::Button::new(RichText::new("Início").size(13.0).color(c)).frame(false)).clicked() {
-            self.page = Page::Start;
-        }
-        if let Some(d) = &self.doc {
-            let folder = d
-                .path
-                .as_ref()
-                .and_then(|p| p.parent())
-                .and_then(|p| p.file_name())
-                .map(|n| n.to_string_lossy().to_string());
-            if let Some(f) = folder {
-                ui.label(RichText::new("›").color(theme::DISABLED).size(14.0));
-                ui.label(RichText::new(f).size(13.0).color(theme::TEXT_MUTED));
-            }
-            ui.label(RichText::new("›").color(theme::DISABLED).size(14.0));
-            let title = d.title();
-            let dirty = d.dirty;
-            let active = self.page == Page::Drawing;
-            let r = ui.add(TitleChip { title: &title, dirty, active });
-            if r.clicked() {
-                self.page = Page::Drawing;
-            }
-            self.file_menu(&r, &ctx);
-        }
-    }
-
-    /// Menu do projeto aberto, no clique direito ou na setinha do título.
-    fn file_menu(&mut self, r: &egui::Response, ctx: &egui::Context) {
-        egui::Popup::context_menu(r).show(|ui| {
+    /// Menu do projeto aberto: no clique quando o desenho está à vista, ou no botão direito.
+    fn file_menu(&mut self, r: &egui::Response, ctx: &egui::Context, active: bool) {
+        let popup = if active { egui::Popup::menu(r) } else { egui::Popup::context_menu(r) };
+        popup.show(|ui| {
             ui.set_min_width(200.0);
             if ui.add(egui::Button::new("Salvar").shortcut_text("Ctrl+S")).clicked() {
                 self.save(false);
@@ -2135,54 +2050,6 @@ impl PneumaApp {
                 ui.close();
             }
         });
-    }
-
-    /// Opção D: a caixa de comando flutua sobre o desenho, com sugestões, enquanto está aberta.
-    fn command_palette(&mut self, ctx: &egui::Context) {
-        if !self.palette_open {
-            return;
-        }
-        let screen = ctx.content_rect();
-        let w = 520.0f32.min(screen.width() - 40.0);
-        egui::Area::new(egui::Id::unique("paleta_comando"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(pos2(screen.center().x - w / 2.0, screen.top() + 96.0))
-            .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(theme::RIBBON)
-                    .stroke(Stroke::new(1.0, theme::EDGE))
-                    .corner_radius(CornerRadius::same(10))
-                    .shadow(egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(110) })
-                    .inner_margin(Margin::same(10))
-                    .show(ui, |ui| {
-                        ui.set_width(w - 20.0);
-                        self.command_box(ui, w - 20.0);
-                        let hints = commands::complete(&self.command);
-                        let list: Vec<&str> = if hints.is_empty() {
-                            vec!["LINHA", "TRONCO", "RAMAL", "MOVER", "COPIAR", "COTA"]
-                        } else {
-                            hints.into_iter().take(6).collect()
-                        };
-                        ui.add_space(6.0);
-                        for (i, h) in list.iter().enumerate() {
-                            let sel = i == 0;
-                            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
-                            if sel || resp.hovered() {
-                                ui.painter().rect_filled(rect, 5.0, theme::HOVER);
-                            }
-                            ui.painter().text(rect.left_center() + vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, h, FontId::proportional(13.0), theme::TEXT);
-                            if resp.clicked() {
-                                self.command = h.to_string();
-                                self.focus_command = true;
-                            }
-                        }
-                        ui.add_space(2.0);
-                        ui.label(RichText::new("Enter executa · Esc fecha").size(11.0).color(theme::TEXT_MUTED));
-                    });
-            });
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.palette_open = false;
-        }
     }
 
     fn command_box(&mut self, ui: &mut egui::Ui, width: f32) {
@@ -2701,10 +2568,6 @@ impl PneumaApp {
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_centered(|ui| {
-            if self.topo == 3 {
-                self.command_box(ui, 360.0);
-                ui.separator();
-            }
             if let Some(d) = &self.doc {
                 ui.label(
                     RichText::new(format!("X {} m   Y {} m", fmt::num(d.cursor[0], 2), fmt::num(d.cursor[1], 2)))
@@ -3956,7 +3819,7 @@ impl eframe::App for PneumaApp {
         }
         if self.page == Page::Drawing && self.doc.is_some() {
             egui::Panel::bottom("estado")
-                .exact_size(if self.topo == 3 { 34.0 } else { 26.0 })
+                .exact_size(26.0)
                 .frame(egui::Frame::new().fill(theme::STATUS_BAR).inner_margin(Margin::symmetric(10, 2)))
                 .show(ui, |ui| self.status_bar(ui));
             egui::Panel::top("faixa")
@@ -3987,7 +3850,6 @@ impl eframe::App for PneumaApp {
         self.dxf_window(&ctx);
         self.crash_window(&ctx);
         self.toasts_ui(&ctx);
-        self.command_palette(&ctx);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -4029,14 +3891,6 @@ fn pick_at(d: &Doc, p: Point, filter: impl Fn(&Element) -> bool) -> Option<Strin
         }
     }
     best.map(|(_, id)| id.to_string())
-}
-
-#[derive(Clone, Copy)]
-enum CommandSpot {
-    Center,
-    Right,
-    Hidden,
-    Palette,
 }
 
 /// Botão da casinha: leva à tela de início; fica azul quando ela está aberta.
@@ -4095,40 +3949,8 @@ impl egui::Widget for TitleChip<'_> {
         let s = Stroke::new(1.4, theme::TEXT_MUTED);
         p.line_segment([c + vec2(-3.5, -1.5), c + vec2(0.0, 2.0)], s);
         p.line_segment([c + vec2(0.0, 2.0), c + vec2(3.5, -1.5)], s);
-        resp.on_hover_text("Clique com o botão direito para salvar ou voltar ao Início")
+        resp.on_hover_text(if self.active { "Salvar ou voltar ao Início" } else { "Voltar ao desenho" })
     }
-}
-
-/// Opção D: botão pequeno que abre a paleta de comandos.
-fn command_pill(ui: &mut egui::Ui) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap("Comando".into(), FontId::proportional(12.5), theme::TEXT_MUTED);
-    let kbd = ui.painter().layout_no_wrap("Ctrl+L".into(), FontId::monospace(11.0), theme::TEXT_MUTED);
-    let size = vec2(galley.size().x + kbd.size().x + 46.0, 28.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let p = ui.painter();
-    p.rect(rect, 6.0, if resp.hovered() { theme::HOVER } else { theme::FIELD }, Stroke::new(1.0, theme::EDGE), egui::StrokeKind::Inside);
-    p.text(rect.left_center() + vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, "›", FontId::proportional(14.0), theme::ACCENT);
-    p.galley(pos2(rect.left() + 22.0, rect.center().y - galley.size().y / 2.0), galley.clone(), theme::TEXT_MUTED);
-    let kr = Rect::from_min_size(pos2(rect.right() - kbd.size().x - 14.0, rect.center().y - 9.0), vec2(kbd.size().x + 8.0, 18.0));
-    p.rect_filled(kr, 4.0, theme::RIBBON);
-    p.galley(pos2(kr.left() + 4.0, kr.center().y - kbd.size().y / 2.0), kbd, theme::TEXT_MUTED);
-    resp.on_hover_text("Abrir a caixa de comando (Ctrl+L)")
-}
-
-fn tab(ui: &mut egui::Ui, title: &str, active: bool) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(title.to_string(), FontId::proportional(13.0), theme::TEXT);
-    let size = vec2(galley.size().x + 28.0, 30.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let p = ui.painter();
-    if active {
-        p.rect_filled(rect, CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 }, theme::RIBBON);
-        p.line_segment([rect.left_bottom() + vec2(8.0, -1.0), rect.right_bottom() + vec2(-8.0, -1.0)], Stroke::new(2.0, theme::ACCENT));
-    } else if resp.hovered() {
-        p.rect_filled(rect, 6.0, theme::HOVER);
-    }
-    let color = if active { theme::TEXT } else { theme::TEXT_MUTED };
-    p.galley(rect.center() - galley.size() / 2.0, galley, color);
-    resp
 }
 
 /// Contorno de um retângulo de cantos arredondados, como polilinha fechada.
