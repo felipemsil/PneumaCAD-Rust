@@ -5,7 +5,7 @@ use crate::geom::{self, Grip, SnapMode};
 use crate::history::History;
 use crate::model::{self, Element, Point, Project};
 use crate::render::{self, NetCache, Scene, View};
-use crate::{dxf, edit_ops, elements, engineering, fmt, isometric, logs, splash, symbols, theme, update};
+use crate::{dxf, edit_ops, elements, engineering, fmt, isometric, logs, sheet, splash, symbols, theme, update};
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, Key, KeyboardShortcut, Layout, Margin, Modifiers, Pos2, Rect, RichText,
     Sense, Shape, Stroke, TextEdit, Vec2, pos2, vec2,
@@ -101,6 +101,13 @@ impl Default for ModifyParams {
     fn default() -> Self {
         ModifyParams { offset: 0.5, fillet: 0.0, chamfer: 0.5, keep_original: true, rows: 2, cols: 3, dx: 5.0, dy: 5.0, polar_count: 6, polar_angle: 360.0 }
     }
+}
+
+/// Janela de exportação das folhas em PDF: dados do carimbo e opções, como na versão em Python.
+struct PdfDialog {
+    info: sheet::Info,
+    include_iso: bool,
+    error: Option<String>,
 }
 
 /// Janela de importação de DXF: o desenho já lido e as escolhas de unidade e posição.
@@ -266,6 +273,7 @@ pub struct PneumaApp {
     wall_thickness: f64,
     modify: ModifyParams,
     dxf_dialog: Option<DxfDialog>,
+    pdf_dialog: Option<PdfDialog>,
     crash_notice: Option<PathBuf>,
     updater: update::Updater,
     auto_update: bool,
@@ -412,6 +420,7 @@ impl PneumaApp {
             wall_thickness: model::WALL_THICKNESS,
             modify: ModifyParams::default(),
             dxf_dialog: None,
+            pdf_dialog: None,
             crash_notice,
             updater,
             auto_update,
@@ -613,6 +622,136 @@ impl PneumaApp {
             Err(e) => {
                 log::error!(target: "pneumacad::dxf", "Não foi possível ler {}: {e}", path.display());
                 self.set_message(format!("Não foi possível abrir o DXF: {e}"));
+            }
+        }
+    }
+
+    fn open_pdf_dialog(&mut self) {
+        match &self.doc {
+            Some(d) => {
+                let info = sheet::sheet_info(&d.project);
+                let include_iso = !info.get("include_isometric").is_some_and(|v| v.eq_ignore_ascii_case("false"));
+                self.pdf_dialog = Some(PdfDialog { info, include_iso, error: None });
+            }
+            None => self.set_message("Abra um projeto para exportar as folhas em PDF."),
+        }
+    }
+
+    fn pdf_window(&mut self, ctx: &egui::Context) {
+        if self.confirm.is_some() {
+            return;
+        }
+        let Some(dlg) = self.pdf_dialog.as_mut() else { return };
+        let mut choice = None;
+        egui::Window::new("Exportar PDF")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_width(520.0);
+                ui.label(
+                    RichText::new("Folhas com moldura e carimbo (base ABNT NBR 16752): planta em escala, vista isométrica e lista de materiais.")
+                        .color(theme::TEXT_MUTED)
+                        .size(11.5),
+                );
+                ui.add_space(6.0);
+                egui::Grid::new("pdf_opcoes").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                    ui.label("Formato da folha");
+                    let fmt = dlg.info.entry("format".into()).or_insert_with(|| "A3".into());
+                    egui::ComboBox::from_id_salt("pdf_formato").selected_text(fmt.clone()).show_ui(ui, |ui| {
+                        for (f, w, h) in sheet::FORMATS {
+                            ui.selectable_value(fmt, f.to_string(), format!("{f} ({w:.0} × {h:.0} mm)"));
+                        }
+                    });
+                    ui.end_row();
+                    ui.label("Escala da planta");
+                    let scale = dlg.info.entry("scale".into()).or_insert_with(|| "auto".into());
+                    ui.add(TextEdit::singleline(scale).hint_text("auto ou 1:100").desired_width(160.0))
+                        .on_hover_text("auto escolhe a maior escala que cabe; ou o denominador, como 100 para 1:100");
+                    ui.end_row();
+                    ui.label("Norte (graus)");
+                    let north = dlg.info.entry("north".into()).or_insert_with(|| "0".into());
+                    ui.add(TextEdit::singleline(north).desired_width(160.0)).on_hover_text("Ângulo do norte, no sentido horário a partir do topo da folha");
+                    ui.end_row();
+                });
+                ui.checkbox(&mut dlg.include_iso, "Incluir a vista isométrica");
+                let mut materials = !dlg.info.get("include_materials").is_some_and(|v| v.eq_ignore_ascii_case("false"));
+                if ui.checkbox(&mut materials, "Incluir a lista de materiais").changed() {
+                    dlg.info.insert("include_materials".into(), materials.to_string());
+                }
+                ui.add_space(6.0);
+                ui.label(RichText::new("Carimbo").strong());
+                egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                    egui::Grid::new("pdf_carimbo").num_columns(2).spacing([12.0, 5.0]).show(ui, |ui| {
+                        for (key, label) in sheet::FIELDS {
+                            ui.label(label);
+                            let v = dlg.info.entry(key.into()).or_default();
+                            ui.add(TextEdit::singleline(v).desired_width(300.0));
+                            ui.end_row();
+                        }
+                        ui.label("Observações");
+                        let v = dlg.info.entry("notes".into()).or_default();
+                        ui.add(TextEdit::multiline(v).desired_rows(2).desired_width(300.0));
+                        ui.end_row();
+                    });
+                });
+                if let Some(e) = &dlg.error {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(e).color(theme::ERROR));
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.add(egui::Button::new(RichText::new("Exportar PDF…").color(theme::ACCENT_INK)).fill(theme::ACCENT)).clicked() {
+                        choice = Some(true);
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        choice = Some(false);
+                    }
+                });
+            });
+        match choice {
+            Some(true) => self.finish_pdf(),
+            Some(false) => self.pdf_dialog = None,
+            None => {}
+        }
+    }
+
+    fn finish_pdf(&mut self) {
+        let (Some(dlg), Some(doc)) = (self.pdf_dialog.as_mut(), self.doc.as_mut()) else { return };
+        let mut info = dlg.info.clone();
+        info.insert("include_isometric".into(), dlg.include_iso.to_string());
+        // Monta as folhas antes de pedir o arquivo: erro de escala ou de carimbo aparece aqui mesmo.
+        let pdf = match sheet::document(&doc.project, &info, dlg.include_iso) {
+            Ok(p) => p,
+            Err(e) => {
+                dlg.error = Some(e);
+                return;
+            }
+        };
+        let name = format!("{}.pdf", sanitize_name(&doc.project.title));
+        let mut dialog = rfd::FileDialog::new().set_title("Exportar PDF").add_filter("PDF", &["pdf"]).set_file_name(name);
+        if let Some(dir) = doc.path.as_ref().and_then(|p| p.parent()) {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(mut path) = dialog.save_file() else { return };
+        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+            path.set_extension("pdf");
+        }
+        match sheet::write_pdf(&pdf, &path) {
+            Ok(()) => {
+                // Guarda os dados do carimbo no projeto, para a próxima exportação.
+                if sheet::sheet_info(&doc.project) != info {
+                    sheet::store_info(&mut doc.project, &info);
+                    doc.dirty = true;
+                }
+                let n = pdf.pages.len();
+                log::info!(target: "pneumacad::pdf", "PDF com {n} folha(s) em {}", path.display());
+                self.pdf_dialog = None;
+                self.set_message(format!("PDF exportado: {n} folha{} em {}", if n == 1 { "" } else { "s" }, path.display()));
+            }
+            Err(e) => {
+                log::error!(target: "pneumacad::pdf", "{e}");
+                dlg.error = Some(e);
             }
         }
     }
@@ -1798,6 +1937,7 @@ impl PneumaApp {
             Action::Help => self.help_open = true,
             Action::Explode => self.explode_selection(),
             Action::Isometric => self.set_isometric(!self.iso),
+            Action::ExportPdf => self.open_pdf_dialog(),
             Action::BendsAll => self.set_all_fittings(geom::BEND),
             Action::ElbowsAll => self.set_all_fittings(geom::ELBOW),
         }
@@ -1983,6 +2123,10 @@ impl PneumaApp {
             self.save(true);
             ui.close();
         }
+        if ui.add_enabled(self.doc.is_some(), egui::Button::new("Exportar PDF…")).on_hover_text("Folhas com carimbo: planta, isométrica e lista de materiais").clicked() {
+            self.open_pdf_dialog();
+            ui.close();
+        }
         ui.separator();
         if ui.button("Registro de eventos").clicked() {
             self.log_open = true;
@@ -2119,6 +2263,10 @@ impl PneumaApp {
             }
             if ui.add(egui::Button::new("Salvar como…").shortcut_text("Ctrl+Shift+S")).clicked() {
                 self.save(true);
+                ui.close();
+            }
+            if ui.button("Exportar PDF…").clicked() {
+                self.open_pdf_dialog();
                 ui.close();
             }
             ui.separator();
@@ -3970,6 +4118,7 @@ impl PneumaApp {
                         ("Roda · botão do meio", "Zoom no cursor · arrastar a vista"),
                         ("Encaixes", "Extremidade, meio, centro, quadrante, inserção, interseção e perpendicular"),
                         ("Abrir · Importar DXF", "Abre um DXF como projeto novo ou insere no aberto (menu principal)"),
+                        ("PDF", "Exporta as folhas com carimbo: planta, isométrica e materiais (menu principal)"),
                     ] {
                         ui.label(RichText::new(k).monospace().color(theme::ACCENT));
                         ui.label(v);
@@ -4100,6 +4249,7 @@ impl eframe::App for PneumaApp {
         self.help_window(&ctx);
         self.confirm_window(&ctx);
         self.dxf_window(&ctx);
+        self.pdf_window(&ctx);
         self.crash_window(&ctx);
         self.toasts_ui(&ctx);
     }
