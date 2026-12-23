@@ -128,6 +128,8 @@ pub enum Action {
     Explode,
     /// Alterna entre a planta e a vista isométrica da rede.
     Isometric,
+    /// Abre a exportação das folhas em PDF.
+    ExportPdf,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -298,6 +300,9 @@ const ACTION_NAMES: &[(&str, Action)] = &[
     ("iso", Action::Isometric),
     ("isometrica", Action::Isometric),
     ("isometrico", Action::Isometric),
+    ("pdf", Action::ExportPdf),
+    ("exportarpdf", Action::ExportPdf),
+    ("folhas", Action::ExportPdf),
 ];
 
 pub fn tool_by_name(word: &str) -> Option<Tool> {
@@ -532,6 +537,7 @@ mod tests {
         assert_eq!(parse("deslocar 0,5"), Command::Full { tool: Tool::Offset, numbers: vec![0.5], text: String::new() });
         assert_eq!(parse("x"), Command::Action(Action::Explode));
         assert_eq!(parse("Isométrica"), Command::Action(Action::Isometric));
+        assert_eq!(parse("pdf"), Command::Action(Action::ExportPdf));
         assert_eq!(parse("_.ERASE"), Command::Action(Action::Erase));
         assert!(suggestions("tronko").contains(&"tronco"));
         assert!(complete("cir").contains(&"circulo"));
