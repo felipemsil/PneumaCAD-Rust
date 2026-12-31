@@ -1,5 +1,6 @@
 //! PneumaCAD em Rust: projeto de redes de ar comprimido.
 pub mod app;
+pub mod checks;
 pub mod commands;
 pub mod dxf;
 pub mod edit_ops;
@@ -12,7 +13,9 @@ pub mod isometric;
 pub mod logo;
 pub mod logs;
 pub mod mcp;
+pub mod records;
 pub mod model;
+pub mod network;
 pub mod pdf;
 pub mod render;
 pub mod sheet;

@@ -130,6 +130,10 @@ pub enum Action {
     Isometric,
     /// Abre a exportação das folhas em PDF.
     ExportPdf,
+    /// Abre o dimensionamento de um percurso.
+    Sizing,
+    /// Abre a verificação da rede.
+    Check,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -303,6 +307,10 @@ const ACTION_NAMES: &[(&str, Action)] = &[
     ("pdf", Action::ExportPdf),
     ("exportarpdf", Action::ExportPdf),
     ("folhas", Action::ExportPdf),
+    ("dimensionar", Action::Sizing),
+    ("dimensionamento", Action::Sizing),
+    ("verificar", Action::Check),
+    ("verificacao", Action::Check),
 ];
 
 pub fn tool_by_name(word: &str) -> Option<Tool> {
@@ -538,6 +546,8 @@ mod tests {
         assert_eq!(parse("x"), Command::Action(Action::Explode));
         assert_eq!(parse("Isométrica"), Command::Action(Action::Isometric));
         assert_eq!(parse("pdf"), Command::Action(Action::ExportPdf));
+        assert_eq!(parse("Dimensionar"), Command::Action(Action::Sizing));
+        assert_eq!(parse("verificação"), Command::Action(Action::Check));
         assert_eq!(parse("_.ERASE"), Command::Action(Action::Erase));
         assert!(suggestions("tronko").contains(&"tronco"));
         assert!(complete("cir").contains(&"circulo"));
