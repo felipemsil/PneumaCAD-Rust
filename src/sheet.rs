@@ -8,6 +8,7 @@
 //!
 //! Coordenadas da folha em mm, com y para baixo; o desenho em metros é levado à folha por uma
 //! escala `k` (mm de papel por metro) e um deslocamento.
+use crate::engineering::{internal_mm, nominal_inches};
 use crate::geom;
 use crate::isometric::{self, Role};
 use crate::model::{self, Element, Point, Project};
@@ -516,47 +517,6 @@ fn symbol_legend(page: &mut Page, project: &Project, bx: (f64, f64, f64, f64)) {
     }
 }
 
-/// Diâmetro interno (mm) do nominal na tabela de tubos; None fora da tabela.
-pub fn internal_mm(nominal: &str) -> Option<f64> {
-    const PIPES: [(&str, f64); 16] = [
-        ("1/4", 9.2),
-        ("3/8", 12.6),
-        ("1/2", 15.8),
-        ("3/4", 21.0),
-        ("1", 26.1),
-        ("1 1/4", 35.1),
-        ("1 1/2", 40.9),
-        ("2", 52.5),
-        ("2 1/2", 62.7),
-        ("3", 77.9),
-        ("3 1/2", 90.1),
-        ("4", 102.3),
-        ("5", 128.2),
-        ("6", 154.1),
-        ("8", 202.7),
-        ("10", 254.5),
-    ];
-    PIPES.iter().find(|(n, _)| *n == nominal.trim()).map(|(_, v)| *v)
-}
-
-/// Polegadas do diâmetro nominal ("1 1/2" → 1,5); None para texto livre.
-pub fn nominal_inches(nominal: &str) -> Option<f64> {
-    let mut total = 0.0;
-    for part in nominal.replace('-', " ").split_whitespace() {
-        total += match part.split_once('/') {
-            Some((a, b)) => {
-                let (a, b) = (a.parse::<f64>().ok()?, b.parse::<f64>().ok()?);
-                if b == 0.0 {
-                    return None;
-                }
-                a / b
-            }
-            None => part.parse::<f64>().ok()?,
-        };
-    }
-    (total != 0.0).then_some(total)
-}
-
 fn nominal_of(e: &Element) -> String {
     let n = e.str_prop("nominal").trim();
     if n.is_empty() { "1".into() } else { n.to_string() }
@@ -665,24 +625,7 @@ fn diameter_table(page: &mut Page, rows: &[(String, String, String, String, f64)
 const MATERIAL_COLUMNS: [&str; 5] = ["Descrição", "Material", "DN (pol)", "Unidade", "Quantidade"];
 
 fn fitting_label(key: &str) -> Option<(&'static str, &'static str)> {
-    let (base, connection) = key.rsplit_once('_')?;
-    let label = match base {
-        "tee_run" => "Tê com fluxo em linha",
-        "tee_branch" => "Tê com fluxo pelo ramal",
-        "gate_valve" => "Válvula gaveta",
-        "globe_valve" => "Válvula globo",
-        "elbow_90" => "Cotovelo comum 90°",
-        "bend_90_long" => "Curva 90° de raio longo",
-        "bend_45" => "Curva 45°",
-        "bend_180_long" => "Curva 180° de raio longo",
-        _ => return None,
-    };
-    let connection = match connection {
-        "threaded" => "roscada",
-        "flanged" => "flangeada",
-        _ => return None,
-    };
-    Some((label, connection))
+    crate::engineering::fitting(key).map(|f| (f.label, f.connection))
 }
 
 fn largest_nominal(nominals: &[String]) -> String {

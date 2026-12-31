@@ -5,7 +5,7 @@ use crate::geom::{self, Grip, SnapMode};
 use crate::history::History;
 use crate::model::{self, Element, Point, Project};
 use crate::render::{self, NetCache, Scene, View};
-use crate::{dxf, edit_ops, elements, engineering, fmt, isometric, logs, sheet, splash, symbols, theme, update};
+use crate::{checks, dxf, edit_ops, elements, engineering, fmt, isometric, logs, records, sheet, splash, symbols, theme, update};
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, Key, KeyboardShortcut, Layout, Margin, Modifiers, Pos2, Rect, RichText,
     Sense, Shape, Stroke, TextEdit, Vec2, pos2, vec2,
@@ -101,6 +101,100 @@ impl Default for ModifyParams {
     fn default() -> Self {
         ModifyParams { offset: 0.5, fillet: 0.0, chamfer: 0.5, keep_original: true, rows: 2, cols: 3, dx: 5.0, dy: 5.0, polar_count: 6, polar_angle: 360.0 }
     }
+}
+
+/// Singularidades da janela de dimensionamento (chave sem a ligação).
+const CALC_FITTINGS: [&str; 8] = ["tee_run", "tee_branch", "gate_valve", "globe_valve", "elbow_90", "bend_90_long", "bend_45", "bend_180_long"];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Connection {
+    Threaded,
+    Flanged,
+    /// As contagens do trecho, roscadas e flangeadas juntas.
+    Mixed,
+}
+
+/// Cálculo feito com as entradas atuais, pronto para registrar ou aplicar.
+struct CalcDone {
+    inputs: engineering::RunInputs,
+    counts: std::collections::BTreeMap<String, u32>,
+    result: engineering::RunResult,
+    target: Option<String>,
+    fingerprint: Option<String>,
+}
+
+/// Janela de dimensionamento de um percurso (porta de calculator.py).
+struct CalcDialog {
+    base: String,
+    expansion: String,
+    length: String,
+    pressure: String,
+    drop: String,
+    connection: Connection,
+    counts: [String; 8],
+    mixed: std::collections::BTreeMap<String, u32>,
+    target: Option<String>,
+    target_fp: Option<String>,
+    done: Option<CalcDone>,
+    output: String,
+}
+
+impl CalcDialog {
+    fn example(trunk: bool) -> Self {
+        let counts: [(&str, u32); 4] = if trunk {
+            [("tee_branch", 10), ("tee_run", 5), ("gate_valve", 7), ("bend_90_long", 6)]
+        } else {
+            [("tee_branch", 3), ("gate_valve", 1), ("bend_90_long", 1), ("elbow_90", 1)]
+        };
+        let mut d = CalcDialog {
+            base: if trunk { "300" } else { "30" }.into(),
+            expansion: "60".into(),
+            length: if trunk { "300" } else { "11" }.into(),
+            pressure: "9".into(),
+            drop: "0,3".into(),
+            connection: Connection::Threaded,
+            counts: Default::default(),
+            mixed: Default::default(),
+            target: None,
+            target_fp: None,
+            done: None,
+            output: String::new(),
+        };
+        for (i, id) in CALC_FITTINGS.iter().enumerate() {
+            d.counts[i] = counts.iter().find(|(k, _)| k == id).map_or(0, |c| c.1).to_string();
+        }
+        d
+    }
+
+    fn set_counts(&mut self, fittings: &serde_json::Map<String, serde_json::Value>) {
+        let mut mixed = std::collections::BTreeMap::new();
+        let mut suffixes = std::collections::HashSet::new();
+        for (k, v) in fittings {
+            let n = v.as_u64().unwrap_or(0) as u32;
+            if n > 0 {
+                mixed.insert(k.clone(), n);
+                if let Some((_, suffix)) = k.rsplit_once('_') {
+                    suffixes.insert(suffix.to_string());
+                }
+            }
+        }
+        self.connection = if suffixes.len() > 1 {
+            Connection::Mixed
+        } else if suffixes.contains("flanged") {
+            Connection::Flanged
+        } else {
+            Connection::Threaded
+        };
+        for (i, id) in CALC_FITTINGS.iter().enumerate() {
+            let n: u32 = ["threaded", "flanged"].iter().map(|s| mixed.get(&format!("{id}_{s}")).copied().unwrap_or(0)).sum();
+            self.counts[i] = n.to_string();
+        }
+        self.mixed = mixed;
+    }
+}
+
+fn parse_number(text: &str, name: &str) -> Result<f64, String> {
+    text.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite()).ok_or(format!("{name}: informe um número (ponto ou vírgula decimal)."))
 }
 
 /// Janela de exportação das folhas em PDF: dados do carimbo e opções, como na versão em Python.
@@ -274,6 +368,8 @@ pub struct PneumaApp {
     modify: ModifyParams,
     dxf_dialog: Option<DxfDialog>,
     pdf_dialog: Option<PdfDialog>,
+    calc: Option<CalcDialog>,
+    checks_open: bool,
     crash_notice: Option<PathBuf>,
     updater: update::Updater,
     auto_update: bool,
@@ -421,6 +517,8 @@ impl PneumaApp {
             modify: ModifyParams::default(),
             dxf_dialog: None,
             pdf_dialog: None,
+            calc: None,
+            checks_open: false,
             crash_notice,
             updater,
             auto_update,
@@ -623,6 +721,378 @@ impl PneumaApp {
                 log::error!(target: "pneumacad::dxf", "Não foi possível ler {}: {e}", path.display());
                 self.set_message(format!("Não foi possível abrir o DXF: {e}"));
             }
+        }
+    }
+
+    fn open_calc(&mut self) {
+        if self.doc.is_none() {
+            self.set_message("Abra um projeto para dimensionar.");
+            return;
+        }
+        if self.calc.is_none() {
+            let mut d = CalcDialog::example(true);
+            d.output = self.run_calc(&mut d);
+            self.calc = Some(d);
+        }
+    }
+
+    /// Calcula com as entradas da janela; devolve o texto do resultado.
+    fn run_calc(&self, d: &mut CalcDialog) -> String {
+        d.done = None;
+        let Some(doc) = self.doc.as_ref() else { return String::new() };
+        let r: Result<CalcDone, String> = (|| {
+            if let Some(t) = &d.target
+                && records::fingerprint(&doc.project, t).ok() != d.target_fp
+            {
+                return Err("O trecho ou os parâmetros do projeto mudaram. Use \"Usar trecho selecionado\" para atualizar as entradas.".into());
+            }
+            let inputs = engineering::RunInputs {
+                base: parse_number(&d.base, "Vazão base")?,
+                expansion: parse_number(&d.expansion, "Expansão")?,
+                length: parse_number(&d.length, "Comprimento real")?,
+                pressure: parse_number(&d.pressure, "Pressão")?,
+                drop: parse_number(&d.drop, "Perda admissível")?,
+            };
+            let mut counts = std::collections::BTreeMap::new();
+            for (i, id) in CALC_FITTINGS.iter().enumerate() {
+                let n = parse_number(&d.counts[i], "Quantidade de singularidades")?;
+                if n < 0.0 || n.fract() != 0.0 || n > 1_000_000.0 {
+                    return Err("Quantidades de singularidades devem ser inteiros não negativos.".into());
+                }
+                let n = n as u32;
+                match d.connection {
+                    Connection::Threaded => {
+                        counts.insert(format!("{id}_threaded"), n);
+                    }
+                    Connection::Flanged => {
+                        counts.insert(format!("{id}_flanged"), n);
+                    }
+                    Connection::Mixed => {
+                        let total: u32 = ["threaded", "flanged"].iter().map(|s| d.mixed.get(&format!("{id}_{s}")).copied().unwrap_or(0)).sum();
+                        if n != total {
+                            return Err("Para alterar contagens mistas, edite as conexões no trecho ou escolha Roscada ou Flangeada.".into());
+                        }
+                    }
+                }
+            }
+            if d.connection == Connection::Mixed {
+                counts = d.mixed.clone();
+            }
+            let result = engineering::calculate_run(&inputs, &counts)?;
+            Ok(CalcDone { inputs, counts, result, target: d.target.clone(), fingerprint: d.target_fp.clone() })
+        })();
+        match r {
+            Ok(done) => {
+                let (r, i) = (&done.result, &done.inputs);
+                let text = format!(
+                    "DN recomendado: {} pol  ·  interno {} mm\nDiâmetro calculado: {} mm\nQ de projeto: {} m³/h\nL real {} m + L equivalente {} m = {} m\nPerda estimada no DN: {} kgf/cm² (limite {})",
+                    r.nominal,
+                    fmt::num(r.internal_mm, 2),
+                    fmt::num(r.diameter_mm, 4),
+                    fmt::num(r.flow_m3h, 2),
+                    fmt::num(r.length_m, 2),
+                    fmt::num(r.equivalent_m, 2),
+                    fmt::num(r.total_m, 2),
+                    fmt::num(r.actual_drop, 4),
+                    fmt::num(i.drop, 3)
+                );
+                d.done = Some(done);
+                text
+            }
+            Err(e) => e,
+        }
+    }
+
+    fn selected_pipe(&self) -> Option<&Element> {
+        let d = self.doc.as_ref()?;
+        if d.selected.len() != 1 {
+            return None;
+        }
+        d.project.find(d.selected.iter().next()?).filter(|e| matches!(e.kind.as_str(), "pipe" | "branch"))
+    }
+
+    fn calc_window(&mut self, ctx: &egui::Context) {
+        if self.confirm.is_some() {
+            return;
+        }
+        let Some(mut dlg) = self.calc.take() else { return };
+        let mut open = true;
+        #[derive(PartialEq)]
+        enum Act {
+            None,
+            Example(bool),
+            UseSelection,
+            Calculate,
+            Record,
+            Apply,
+        }
+        let mut act = Act::None;
+        let mut changed = false;
+        egui::Window::new("Dimensionamento").open(&mut open).collapsible(false).resizable(false).default_width(560.0).show(ctx, |ui| {
+            ui.label(
+                RichText::new("Equação de dimensionamento, diâmetro interno dos tubos e comprimentos equivalentes (material didático da aula 03/04).")
+                    .color(theme::TEXT_MUTED)
+                    .size(11.5),
+            );
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui.button("Exemplo: tronco").clicked() {
+                    act = Act::Example(true);
+                }
+                if ui.button("Exemplo: secundária").clicked() {
+                    act = Act::Example(false);
+                }
+                if ui.button("Usar trecho selecionado").on_hover_text("Copia comprimento, vazão e conexões do trecho e liga o memorial a ele").clicked() {
+                    act = Act::UseSelection;
+                }
+            });
+            ui.add_space(4.0);
+            egui::Grid::new("calc_entradas").num_columns(4).spacing([10.0, 6.0]).show(ui, |ui| {
+                let mut field = |ui: &mut egui::Ui, label: &str, v: &mut String| {
+                    ui.label(label);
+                    if ui.add(TextEdit::singleline(v).desired_width(90.0)).changed() {
+                        changed = true;
+                    }
+                };
+                field(ui, "Vazão base (m³/h)", &mut dlg.base);
+                field(ui, "Expansão (%)", &mut dlg.expansion);
+                ui.end_row();
+                field(ui, "Comprimento real (m)", &mut dlg.length);
+                field(ui, "Pressão P (kgf/cm²)", &mut dlg.pressure);
+                ui.end_row();
+                field(ui, "Perda ΔP (kgf/cm²)", &mut dlg.drop);
+                ui.label("Tipo de conexão");
+                let names = [(Connection::Threaded, "Roscada"), (Connection::Flanged, "Flangeada"), (Connection::Mixed, "Mista (do trecho)")];
+                egui::ComboBox::from_id_salt("calc_conexao")
+                    .selected_text(names.iter().find(|n| n.0 == dlg.connection).map_or("", |n| n.1))
+                    .show_ui(ui, |ui| {
+                        for (c, name) in names {
+                            if c == Connection::Mixed && dlg.mixed.is_empty() {
+                                continue;
+                            }
+                            if ui.selectable_value(&mut dlg.connection, c, name).changed() {
+                                changed = true;
+                            }
+                        }
+                    });
+                ui.end_row();
+            });
+            ui.separator();
+            ui.label(RichText::new("Singularidades no percurso").strong());
+            egui::Grid::new("calc_singularidades").num_columns(4).spacing([10.0, 4.0]).show(ui, |ui| {
+                for (i, id) in CALC_FITTINGS.iter().enumerate() {
+                    let label = engineering::fitting(&format!("{id}_threaded")).map_or(*id, |f| f.label);
+                    ui.label(label);
+                    if ui.add(TextEdit::singleline(&mut dlg.counts[i]).desired_width(44.0)).changed() {
+                        changed = true;
+                    }
+                    if i % 2 == 1 {
+                        ui.end_row();
+                    }
+                }
+            });
+            ui.label(RichText::new("O comprimento equivalente é refeito para cada diâmetro candidato.").color(theme::TEXT_MUTED).size(11.0));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.add(egui::Button::new(RichText::new("Calcular diâmetro").color(theme::ACCENT_INK)).fill(theme::ACCENT)).clicked() {
+                    act = Act::Calculate;
+                }
+                if ui.add_enabled(dlg.done.is_some(), egui::Button::new("Registrar no projeto")).clicked() {
+                    act = Act::Record;
+                }
+                if ui.add_enabled(dlg.done.is_some(), egui::Button::new("Aplicar DN ao trecho")).on_hover_text("Grava o DN no trecho selecionado e registra o memorial").clicked() {
+                    act = Act::Apply;
+                }
+            });
+            ui.add_space(6.0);
+            egui::Frame::new().fill(theme::FIELD).corner_radius(CornerRadius::same(6)).inner_margin(Margin::same(10)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(&dlg.output).monospace().size(12.0));
+            });
+            if let Some(t) = dlg.target.as_ref().and_then(|t| self.doc.as_ref()?.project.find(t)) {
+                ui.label(RichText::new(format!("Vinculado ao trecho {}.", if t.label().is_empty() { "sem nome" } else { t.label() })).color(theme::TEXT_MUTED).size(11.0));
+            }
+            let rows = self.doc.as_ref().map(|d| records::list(&d.project)).unwrap_or_default();
+            if !rows.is_empty() {
+                ui.add_space(4.0);
+                egui::CollapsingHeader::new(format!("Memoriais do projeto ({})", rows.len())).show(ui, |ui| {
+                    for r in rows {
+                        let color = if r.stale { theme::ERROR } else { theme::TEXT_MUTED };
+                        ui.label(RichText::new(format!("{} · DN {} · {}", r.label, r.nominal, r.reason)).color(color).size(11.5));
+                    }
+                });
+            }
+            ui.label(
+                RichText::new("Cálculo de um percurso: não distribui vazões em anéis. P e Q seguem as convenções do material.")
+                    .color(theme::TEXT_MUTED)
+                    .size(11.0),
+            );
+        });
+        if changed && act == Act::None {
+            dlg.done = None;
+            dlg.output = "Dados alterados. Clique em Calcular diâmetro para atualizar o resultado.".into();
+        }
+        match act {
+            Act::None => {}
+            Act::Example(trunk) => {
+                dlg = CalcDialog::example(trunk);
+                dlg.output = self.run_calc(&mut dlg);
+            }
+            Act::UseSelection => match self.selected_pipe().cloned() {
+                None => dlg.output = "Selecione uma linha principal ou secundária no desenho.".into(),
+                Some(e) => {
+                    let project = &self.doc.as_ref().unwrap().project;
+                    let setting = |k: &str| project.settings.get(k).and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+                    dlg.target = Some(e.id.clone());
+                    dlg.target_fp = records::fingerprint(project, &e.id).ok();
+                    dlg.length = fmt::short(e.length_3d_m());
+                    dlg.base = fmt::short(e.num("flow_m3h").unwrap_or(0.0));
+                    dlg.expansion = fmt::short(setting("expansion_percent"));
+                    dlg.pressure = fmt::short(setting("pressure_kgf_cm2"));
+                    dlg.drop = fmt::short(setting("drop_kgf_cm2"));
+                    match e.props.get("fittings") {
+                        Some(serde_json::Value::Object(f)) => dlg.set_counts(f),
+                        _ => dlg.set_counts(&serde_json::Map::new()),
+                    }
+                    dlg.done = None;
+                    dlg.output = "Comprimento real, vazão e conexões copiados do trecho. Confira as singularidades do percurso inteiro \
+                                  (os equipamentos desenhados não entram sozinhos) e clique em Calcular diâmetro."
+                        .into();
+                }
+            },
+            Act::Calculate => dlg.output = self.run_calc(&mut dlg),
+            Act::Record | Act::Apply => {
+                let apply = act == Act::Apply;
+                let msg = self.store_calc(&mut dlg, apply);
+                dlg.output = format!("{}\n\n{msg}", dlg.output.split("\n\n").next().unwrap_or(""));
+            }
+        }
+        if open {
+            self.calc = Some(dlg);
+        }
+    }
+
+    /// Registra o memorial (e, se pedido, aplica o DN ao trecho selecionado), como uma edição desfazível.
+    fn store_calc(&mut self, dlg: &mut CalcDialog, apply: bool) -> String {
+        let Some(done) = dlg.done.as_ref() else { return "Calcule com os dados atuais antes de registrar.".into() };
+        let target = if apply {
+            let Some(e) = self.selected_pipe() else { return "Selecione no desenho o trecho que recebe o diâmetro.".into() };
+            if self.doc.as_ref().is_some_and(|d| d.locked().contains(&e.layer)) {
+                return "Desbloqueie a camada antes de alterar o diâmetro.".into();
+            }
+            if done.target.as_ref().is_some_and(|t| *t != e.id) {
+                return "Este cálculo pertence a outro trecho. Use \"Usar trecho selecionado\" e recalcule.".into();
+            }
+            Some(e.id.clone())
+        } else {
+            done.target.clone()
+        };
+        let Some(d) = self.doc.as_mut() else { return String::new() };
+        if let Some(t) = &done.target
+            && records::fingerprint(&d.project, t).ok() != done.fingerprint
+        {
+            dlg.done = None;
+            return "O trecho mudou depois do cálculo. Atualize os dados e recalcule antes de registrar ou aplicar.".into();
+        }
+        let before = d.project.clone();
+        let mut candidate = d.project.clone();
+        if apply
+            && let Some(id) = &target
+            && let Some(e) = candidate.find_mut(id)
+        {
+            e.props.insert("nominal".into(), serde_json::Value::String(done.result.nominal.into()));
+        }
+        if let Err(e) = records::record(&mut candidate, target.as_deref(), &done.inputs, &done.counts, &done.result) {
+            return e;
+        }
+        d.project = candidate;
+        d.commit(if apply { "Aplicar diâmetro calculado" } else { "Registrar dimensionamento" }, before);
+        let nominal = done.result.nominal;
+        if apply {
+            dlg.target = target.clone();
+            dlg.target_fp = target.as_deref().and_then(|t| records::fingerprint(&d.project, t).ok());
+            if let Some(done) = dlg.done.as_mut() {
+                done.target = dlg.target.clone();
+                done.fingerprint = dlg.target_fp.clone();
+            }
+            format!("DN {nominal} pol aplicado ao trecho e memorial registrado.")
+        } else {
+            "Memorial registrado no projeto.".into()
+        }
+    }
+
+    fn checks_window(&mut self, ctx: &egui::Context) {
+        if !self.checks_open {
+            return;
+        }
+        let Some(d) = self.doc.as_ref() else {
+            self.checks_open = false;
+            return;
+        };
+        let issues = checks::check(&d.project);
+        let mut open = true;
+        let mut pick: Option<(Option<String>, Option<Point>)> = None;
+        egui::Window::new("Verificar a rede").open(&mut open).default_size([560.0, 420.0]).show(ctx, |ui| {
+            let count = |s: checks::Severity| issues.iter().filter(|i| i.severity == s).count();
+            ui.label(format!(
+                "{} erro(s) · {} aviso(s) · {} sugestão(ões)",
+                count(checks::Severity::Error),
+                count(checks::Severity::Warning),
+                count(checks::Severity::Info)
+            ));
+            ui.label(
+                RichText::new("Leitura geométrica e recomendações do material, não um cálculo hidráulico. Clique num item para ir até ele.")
+                    .color(theme::TEXT_MUTED)
+                    .size(11.0),
+            );
+            ui.separator();
+            if issues.is_empty() {
+                ui.label("Nada a apontar na rede desenhada.");
+            }
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                for i in &issues {
+                    let color = match i.severity {
+                        checks::Severity::Error => theme::ERROR,
+                        checks::Severity::Warning => theme::hex(0xf0c060),
+                        checks::Severity::Info => theme::TEXT_MUTED,
+                    };
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(i.severity.name()).color(color).strong());
+                        let clickable = i.element_id.is_some() || i.point.is_some();
+                        let r = ui.add(egui::Label::new(&i.message).sense(if clickable { Sense::click() } else { Sense::hover() }));
+                        if clickable && r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            pick = Some((i.element_id.clone(), i.point));
+                        }
+                    });
+                    ui.add_space(2.0);
+                }
+            });
+        });
+        if !open {
+            self.checks_open = false;
+        }
+        if let Some((id, point)) = pick
+            && let Some(d) = self.doc.as_mut()
+        {
+            d.selected.clear();
+            let mut pts: Vec<Point> = vec![];
+            if let Some(id) = id
+                && let Some(e) = d.project.find(&id)
+            {
+                d.selected.insert(id.clone());
+                pts.extend(e.points.iter().copied());
+            }
+            if let Some(p) = point {
+                pts.push(p);
+            }
+            if let (Some(min_x), Some(min_y)) = (pts.iter().map(|p| p[0]).reduce(f64::min), pts.iter().map(|p| p[1]).reduce(f64::min)) {
+                let max_x = pts.iter().map(|p| p[0]).fold(min_x, f64::max);
+                let max_y = pts.iter().map(|p| p[1]).fold(min_y, f64::max);
+                let frame = [[min_x - 4.0, min_y - 4.0], [max_x + 4.0, max_y + 4.0]];
+                d.view.fit(d.canvas.size(), frame.iter());
+            }
+            self.page = Page::Drawing;
+            self.iso = false;
         }
     }
 
@@ -1938,6 +2408,8 @@ impl PneumaApp {
             Action::Explode => self.explode_selection(),
             Action::Isometric => self.set_isometric(!self.iso),
             Action::ExportPdf => self.open_pdf_dialog(),
+            Action::Sizing => self.open_calc(),
+            Action::Check => self.checks_open = true,
             Action::BendsAll => self.set_all_fittings(geom::BEND),
             Action::ElbowsAll => self.set_all_fittings(geom::ELBOW),
         }
@@ -2125,6 +2597,15 @@ impl PneumaApp {
         }
         if ui.add_enabled(self.doc.is_some(), egui::Button::new("Exportar PDF…")).on_hover_text("Folhas com carimbo: planta, isométrica e lista de materiais").clicked() {
             self.open_pdf_dialog();
+            ui.close();
+        }
+        ui.separator();
+        if ui.add_enabled(self.doc.is_some(), egui::Button::new("Dimensionamento…")).on_hover_text("Diâmetro de um percurso pela vazão, comprimento e singularidades").clicked() {
+            self.open_calc();
+            ui.close();
+        }
+        if ui.add_enabled(self.doc.is_some(), egui::Button::new("Verificar a rede…")).on_hover_text("Pontas abertas, equipamentos fora da linha, diâmetros e recomendações").clicked() {
+            self.checks_open = true;
             ui.close();
         }
         ui.separator();
@@ -4119,6 +4600,7 @@ impl PneumaApp {
                         ("Encaixes", "Extremidade, meio, centro, quadrante, inserção, interseção e perpendicular"),
                         ("Abrir · Importar DXF", "Abre um DXF como projeto novo ou insere no aberto (menu principal)"),
                         ("PDF", "Exporta as folhas com carimbo: planta, isométrica e materiais (menu principal)"),
+                        ("DIMENSIONAR · VERIFICAR", "Dimensionamento de um percurso · verificação da rede (menu principal)"),
                     ] {
                         ui.label(RichText::new(k).monospace().color(theme::ACCENT));
                         ui.label(v);
@@ -4250,6 +4732,8 @@ impl eframe::App for PneumaApp {
         self.confirm_window(&ctx);
         self.dxf_window(&ctx);
         self.pdf_window(&ctx);
+        self.calc_window(&ctx);
+        self.checks_window(&ctx);
         self.crash_window(&ctx);
         self.toasts_ui(&ctx);
     }
